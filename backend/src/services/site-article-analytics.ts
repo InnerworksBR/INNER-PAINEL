@@ -1,6 +1,8 @@
 const ENDPOINT = 'https://api.vercel.com/v1/query/web-analytics/visits/aggregate';
 const ARTICLE_ROUTE = "route eq '/artigos/[slug]' and environment eq 'production'";
 const DAY_MS = 24 * 60 * 60 * 1000;
+// The Vercel filter is capped at 2,048 characters, and slugs can be 110 characters.
+const MAX_PATHS_PER_QUERY = 10;
 
 type AnalyticsPeriod = 7 | 30;
 type ArticlePath = { id: string; slug: string | null };
@@ -60,13 +62,18 @@ export async function getArticleAnalytics(
     return data;
   }
 
-  const pathFilter = paths.map(({ path }) => "requestPath eq '" + path.replaceAll("'", "''") + "'").join(' or ');
-  const [dayRows, articleRows] = await Promise.all([
+  const articleRequests: Promise<MetricRow[]>[] = [];
+  for (let start = 0; start < paths.length; start += MAX_PATHS_PER_QUERY) {
+    const batch = paths.slice(start, start + MAX_PATHS_PER_QUERY);
+    const literals = batch.map(({ path }) => "'" + path.replaceAll("'", "''") + "'").join(', ');
+    articleRequests.push(query('requestPath', ARTICLE_ROUTE + ' and requestPath in (' + literals + ')', batch.length));
+  }
+  const [dayRows, ...articleBatches] = await Promise.all([
     query('day', ARTICLE_ROUTE, days),
-    paths.length ? query('requestPath', ARTICLE_ROUTE + ' and (' + pathFilter + ')', paths.length) : [],
+    ...articleRequests,
   ]);
   const viewsByDate = new Map(dayRows.map(row => [row.timestamp?.slice(0, 10), row.pageviews]));
-  const rowsByPath = new Map(articleRows.map(row => [row.requestPath, row]));
+  const rowsByPath = new Map(articleBatches.flat().map(row => [row.requestPath, row]));
   const daily = dates.map(date => ({ date, views: viewsByDate.get(date) ?? 0 }));
   const byArticle = Object.fromEntries(paths.map(({ id, path }) => {
     const row = rowsByPath.get(path);

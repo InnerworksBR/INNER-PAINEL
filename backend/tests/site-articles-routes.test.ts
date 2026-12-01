@@ -215,6 +215,37 @@ test('analytics reports when Vercel is unconfigured without blocking the list', 
   assert.equal((await app.inject({ url: prefix, headers })).statusCode, 200);
 });
 
+test('analytics returns counts for a full page without exceeding the Vercel filter limit', async t => {
+  for (const [name, value] of Object.entries({
+    SITE_ARTICLES_VERCEL_TOKEN: 'analytics-test-token',
+    SITE_ARTICLES_VERCEL_PROJECT_ID: 'prj_test',
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const { app, headers, state } = await appFor(t, 'true');
+  const articles = Array.from({ length: 20 }, (_, index) => ({
+    ...draft, id: String(index), slug: 'a'.repeat(108) + String(index).padStart(2, '0'),
+  }));
+  state.respond = () => ok(articles);
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    if (url.searchParams.get('by') === 'day') return Response.json({ data: [] });
+    const filter = url.searchParams.get('filter') ?? '';
+    if (filter.length > 2048) return Response.json({ error: 'Filter exceeds 2048 characters' }, { status: 400 });
+    return Response.json({ data: articles
+      .filter(({ slug }) => filter.includes("'/artigos/" + slug + "'"))
+      .map(({ slug }) => ({ requestPath: '/artigos/' + slug, pageviews: 3, visitors: 2 })) });
+  });
+  const result = await app.inject({ url: prefix + '/analytics?days=30', headers });
+  assert.equal(result.statusCode, 200);
+  assert.deepEqual(result.json().byArticle, Object.fromEntries(
+    articles.map(({ id }) => [id, { views: 3, visitors: 2 }])));
+});
+
 test('published detail links use the configured public origin', async t => {
   const { app, headers, state } = await appFor(t, 'true', 'https://preview.example.com/');
   state.respond = () => ok({
