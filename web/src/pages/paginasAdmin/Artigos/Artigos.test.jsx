@@ -39,14 +39,15 @@ function response(data) {
   return { data };
 }
 
-function openPage(path = API, { article = DRAFT, allowed = true, access } = {}) {
+function openPage(path = API, { article = DRAFT, articles = [], allowed = true, access, analytics } = {}) {
   localStorage.setItem('token', 'signed-admin-session');
   localStorage.setItem('user', JSON.stringify(ADMIN));
-  api.get.mockImplementation(async (url) => {
+  api.get.mockImplementation(async (url, options) => {
     if (url === '/auth/validate') return response({ user: ADMIN });
     if (url === '/admin/companies') return response([]);
     if (url === `${API}/access`) return access ? access() : response({ allowed });
-    if (url === API) return response({ articles: [], hasMore: false });
+    if (url === API) return response({ articles, hasMore: false });
+    if (url === `${API}/analytics`) return response(analytics?.(options.params.days) ?? { status: 'unconfigured' });
     if (url.startsWith(`${API}/`) && url.includes('/media/')) return response(new Blob(['image'], { type: 'image/webp' }));
     if (url.startsWith(`${API}/`)) return response({ article });
     throw new Error(`Requisição inesperada: ${url}`);
@@ -93,6 +94,26 @@ it('keeps the editorial route and menu unavailable for admins without access', a
   expect(await screen.findByRole('heading', { name: 'Acesso restrito' })).toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Artigos do site' })).not.toBeInTheDocument();
   expect(api.get).not.toHaveBeenCalledWith(`${API}/${ID}`, expect.anything());
+});
+
+it('shows article traffic and refreshes it when the period changes', async () => {
+  openPage(API, {
+    articles: [PUBLIC],
+    analytics: days => ({
+      status: 'ready', totalViews: days === 30 ? 105 : 24,
+      daily: [{ date: '2026-12-01', views: days === 30 ? 105 : 24 }],
+      byArticle: { [ID]: { views: days === 30 ? 85 : 20, visitors: days === 30 ? 62 : 16 } },
+    }),
+  });
+  const summary = await screen.findByRole('region', { name: 'Tráfego dos artigos' });
+  expect(await within(summary).findByText('105')).toBeInTheDocument();
+  const article = await screen.findByRole('link', { name: /Boas práticas de TI/ });
+  expect(within(article).getByText('85 visualizações')).toBeInTheDocument();
+
+  fireEvent.change(within(summary).getByLabelText('Período'), { target: { value: '7' } });
+  expect(await within(summary).findByText('24')).toBeInTheDocument();
+  expect(within(article).getByText('20 visualizações')).toBeInTheDocument();
+  expect(within(article).getByText('16 visitantes')).toBeInTheDocument();
 });
 
 it('rechecks access after a network error on a direct visit', async () => {

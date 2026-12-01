@@ -12,6 +12,7 @@ import {
   type ArticleContent,
 } from '../../services/site-article-content';
 import { readArticleImage } from '../../services/site-article-images';
+import { getArticleAnalytics, getArticleAnalyticsConfig } from '../../services/site-article-analytics';
 
 const PAGE_SIZE = 20;
 const PRIVATE_BUCKET = 'site-articles';
@@ -96,6 +97,27 @@ export default async function siteArticleRoutes(fastify: FastifyInstance) {
         p_page: readPage(request.query.page),
       });
       return { articles: articles.slice(0, PAGE_SIZE).map(withPublicUrl), hasMore: articles.length > PAGE_SIZE };
+    });
+
+    routes.get<{ Querystring: { page?: unknown; days?: unknown } }>('/analytics', async (request, reply) => {
+      const page = readPage(request.query.page);
+      const days = request.query.days ?? '30';
+      if (days !== '7' && days !== '30') {
+        throw new ArticleRequestError('Escolha um período de 7 ou 30 dias.', 422);
+      }
+      const config = getArticleAnalyticsConfig();
+      if (!config) return { status: 'unconfigured' };
+
+      const articles = await rpc<ArticleListRow[]>(db, 'site_article_list', {
+        p_actor_id: request.user.user.id,
+        p_page: page,
+      });
+      try {
+        return await getArticleAnalytics(config, days === '7' ? 7 : 30, articles.slice(0, PAGE_SIZE));
+      } catch {
+        request.log.warn('Falha ao consultar o Vercel Web Analytics dos artigos');
+        return reply.code(502).send({ error: 'Não foi possível carregar o tráfego dos artigos.' });
+      }
     });
 
     routes.post('/', async (request, reply) => {

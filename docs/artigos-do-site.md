@@ -8,6 +8,9 @@ O INNER_PAINEL edita os rascunhos e publica versões no Supabase. O site Next.js
 |---|---|---|
 | Backend do Painel | `SITE_ARTICLES_ENABLED` | `true` após validar o site. O padrão é `false`. |
 | Backend do Painel | `SITE_ARTICLES_PUBLIC_ORIGIN` | Origem do site usada nos links do editor, por exemplo `https://innerworks.com.br`. |
+| Backend do Painel | `SITE_ARTICLES_VERCEL_TOKEN` | Token com acesso ao projeto do site na Vercel. Configure como segredo do backend. |
+| Backend do Painel | `SITE_ARTICLES_VERCEL_PROJECT_ID` | ID do projeto do site público na Vercel, com Web Analytics habilitado. |
+| Backend do Painel | `SITE_ARTICLES_VERCEL_TEAM_ID` | ID da equipe da Vercel dona do projeto. Para projeto pessoal, deixe vazio. |
 | Site Next.js | `SITE_ARTICLES_SUPABASE_URL` | URL do projeto Supabase do mesmo ambiente. |
 | Site Next.js | `SITE_ARTICLES_SUPABASE_KEY` | Chave publishable ou JWT legado `anon`. A chave administrativa fica no backend do Painel. |
 | Site Next.js | `SITE_ARTICLES_SITE_ORIGIN` | Origem canônica. Em homologação, usar a origem do próprio site de teste. |
@@ -26,6 +29,10 @@ ON CONFLICT DO NOTHING;
 ```
 
 ## Homologação e liberação
+
+O tráfego na tela **Artigos do site** usa os dados de produção do [Vercel Web Analytics](https://vercel.com/docs/analytics/web-analytics-api). A série inclui o dia atual, com datas em UTC e janelas de 7 e 30 dias, conforme o histórico disponível na Vercel. Os números por artigo incluem o histórico de artigos retirados do ar. Rascunhos que nunca foram publicados ainda não têm endereço público e aparecem sem métricas.
+
+Após configurar as três variáveis da Vercel conforme o tipo de projeto, abra **Artigos do site** com uma conta editorial. Compare o resumo com o analytics de produção da rota `/artigos/[slug]` e os dados de um artigo com o filtro do seu endereço público. A edição continua disponível caso o serviço de analytics esteja indisponível.
 
 1. Prepare um PostgreSQL, Auth e Storage de homologação. Use uma conta editorial de teste e uma conta de cliente para a verificação de permissões.
 2. Execute `backend/tests/site-articles.integration.sql` contra a instância de teste com `ON_ERROR_STOP` ativo. O script abre uma transação e reverte seus dados.

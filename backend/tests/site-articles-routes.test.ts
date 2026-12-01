@@ -153,6 +153,68 @@ test('create returns the draft for the client-generated identifier', async t => 
   assert.deepEqual(calls[1], { name: 'site_article_create', params: { p_actor_id: actor.id, p_article_id: articleId } });
 });
 
+test('analytics reports the requested period and previous traffic for articles taken offline', async t => {
+  t.mock.method(Date, 'now', () => Date.parse('2026-12-01T12:00:00Z'));
+  const env = {
+    SITE_ARTICLES_VERCEL_TOKEN: 'analytics-test-token',
+    SITE_ARTICLES_VERCEL_PROJECT_ID: 'prj_test',
+    SITE_ARTICLES_VERCEL_TEAM_ID: 'team_test',
+  };
+  for (const [name, value] of Object.entries(env)) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const { app, headers, state } = await appFor(t, 'true');
+  state.respond = () => ok([
+    { ...draft, id: articleId, slug: 'retirado', status: 'unpublished' },
+    { ...draft, id: revisionId, slug: 'sem-trafego', status: 'published' },
+    { ...draft, id: requestId },
+  ]);
+  t.mock.method(globalThis, 'fetch', async (input: URL, options: RequestInit) => {
+    assert.equal(input.origin + input.pathname, 'https://api.vercel.com/v1/query/web-analytics/visits/aggregate');
+    assert.equal((options.headers as Record<string, string>).Authorization, 'Bearer analytics-test-token');
+    assert.equal(input.searchParams.get('since'), '2026-11-25');
+    assert.equal(input.searchParams.get('until'), '2026-12-01T12:00:00.000Z');
+    assert.equal(input.searchParams.get('projectId'), 'prj_test');
+    assert.equal(input.searchParams.get('teamId'), 'team_test');
+    if (input.searchParams.get('by') === 'day') {
+      return Response.json({ data: [{ timestamp: '2026-11-30T00:00:00.000Z', pageviews: 22, visitors: 15 }] });
+    }
+    const filter = input.searchParams.get('filter') ?? '';
+    assert.match(filter, /\/artigos\/retirado/);
+    assert.match(filter, /\/artigos\/sem-trafego/);
+    return Response.json({ data: [{ requestPath: '/artigos/retirado', pageviews: 8, visitors: 5 }] });
+  });
+
+  const response = await app.inject({ url: prefix + '/analytics?days=7', headers });
+  assert.equal(response.statusCode, 200);
+  const metrics = response.json();
+  assert.equal(metrics.totalViews, 22);
+  assert.equal(metrics.daily.length, 7);
+  assert.deepEqual(metrics.daily[5], { date: '2026-11-30', views: 22 });
+  assert.deepEqual(metrics.byArticle, {
+    [articleId]: { views: 8, visitors: 5 },
+    [revisionId]: { views: 0, visitors: 0 },
+  });
+  assert.equal((await app.inject({ url: prefix + '/analytics?days=90', headers })).statusCode, 422);
+  state.allowed = false;
+  assert.equal((await app.inject({ url: prefix + '/analytics', headers })).statusCode, 403);
+  assert.equal((await app.inject(prefix + '/analytics')).statusCode, 401);
+});
+
+test('analytics reports when Vercel is unconfigured without blocking the list', async t => {
+  const { app, headers, state } = await appFor(t, 'true');
+  state.respond = () => ok([]);
+  const analytics = await app.inject({ url: prefix + '/analytics', headers });
+  assert.equal(analytics.statusCode, 200);
+  assert.deepEqual(analytics.json(), { status: 'unconfigured' });
+  assert.equal((await app.inject({ url: prefix, headers })).statusCode, 200);
+});
+
 test('published detail links use the configured public origin', async t => {
   const { app, headers, state } = await appFor(t, 'true', 'https://preview.example.com/');
   state.respond = () => ok({

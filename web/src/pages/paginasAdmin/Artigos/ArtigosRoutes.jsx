@@ -4,6 +4,7 @@ import { Link, Outlet, useNavigate, useParams } from 'react-router-dom';
 import { useArtigosAccess } from '../../../context/ArtigosAccessContext';
 import api from '../../../services/api';
 import { ArticleAlert, ArticleStatus, articleCard, primaryButton, secondaryButton } from './ArticleUi';
+import { ArticleTraffic, ArticleTrafficCounts } from './ArticleTraffic';
 import { ARTICLES_PATH, articleError, formatArticleDate } from './articleEditorial';
 
 const ArtigoEditor = lazy(() => import('./ArtigoEditor'));
@@ -48,7 +49,13 @@ export function ArtigosList() {
   const [result, setResult] = useState(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
+  const [trafficDays, setTrafficDays] = useState(30);
+  const [trafficAttempt, setTrafficAttempt] = useState(0);
+  const [trafficResult, setTrafficResult] = useState(null);
   const current = result?.page === page && result?.attempt === attempt ? result : null;
+  const trafficKey = `${page}/${trafficDays}/${trafficAttempt}`;
+  const traffic = trafficResult?.key === trafficKey ? trafficResult.data : null;
+  const counts = traffic?.byArticle;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -62,6 +69,17 @@ export function ArtigosList() {
     });
     return () => controller.abort();
   }, [page, attempt]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.get(`${ARTICLES_PATH}/analytics`, { params: { page, days: trafficDays }, signal }).then(({ data }) => {
+      if (!signal.aborted) setTrafficResult({ key: trafficKey, data });
+    }).catch(() => {
+      if (!signal.aborted) setTrafficResult({ key: trafficKey, data: { status: 'error' } });
+    });
+    return () => controller.abort();
+  }, [page, trafficDays, trafficKey]);
 
   useEffect(() => () => creationRequest.current?.abort(), []);
 
@@ -95,6 +113,12 @@ export function ArtigosList() {
       </header>
 
       {createError && <ArticleAlert>{createError}</ArticleAlert>}
+      <ArticleTraffic
+        days={trafficDays}
+        onDaysChange={setTrafficDays}
+        traffic={traffic}
+        onRetry={() => setTrafficAttempt(value => value + 1)}
+      />
       <section className={articleCard} aria-label="Lista de artigos" aria-busy={!current}>
         {!current && <p role="status" className="p-5 text-sm text-slate-600">Carregando artigos…</p>}
         {current?.error && (
@@ -114,12 +138,17 @@ export function ArtigosList() {
               <li key={article.id}>
                 <Link
                   to={`${ARTICLES_PATH}/${article.id}`}
-                  className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-4 hover:bg-slate-50 sm:grid-cols-[minmax(0,1fr)_auto_auto_auto] sm:gap-x-5 sm:px-5"
+                  className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-4 hover:bg-slate-50 sm:gap-x-5 sm:px-5 ${counts
+                    ? 'sm:grid-cols-[minmax(0,1fr)_auto_minmax(7rem,auto)_auto_auto]'
+                    : 'sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]'}`}
                 >
                   <span className="break-words text-sm font-bold text-slate-900">{article.title.trim() || 'Artigo sem título'}</span>
                   <ArticleStatus status={article.status} />
-                  <span className="text-xs text-slate-600">Editado em {formatArticleDate(article.updatedAt)}</span>
-                  <ChevronRight size={17} className="justify-self-end text-slate-500" aria-hidden="true" />
+                  {counts && (counts[article.id]
+                    ? <ArticleTrafficCounts counts={counts[article.id]} />
+                    : <span className="text-xs text-slate-500">Sem dados de tráfego</span>)}
+                  <span className="col-start-1 text-xs text-slate-600 sm:col-auto">Editado em {formatArticleDate(article.updatedAt)}</span>
+                  <ChevronRight size={17} className="col-start-2 row-start-2 justify-self-end text-slate-500 sm:col-auto sm:row-auto" aria-hidden="true" />
                 </Link>
               </li>
             ))}
