@@ -12,6 +12,7 @@ const fastify = buildApp({
       req(request) {
         const url = (request.url ?? '')
           .replace(/(\/api\/public\/ebooks\/(?:download|confirm|unsubscribe)\/)[^?#]*/i, '$1[redacted]')
+          .replace(/(\/api\/admin\/events\/[0-9a-f-]+\/registrations(?:\.csv)?)\?.*/i, '$1')
           .replace(/(\/api\/admin\/marketing\/contacts)\?.*/i, '$1');
         return { method: request.method, url, host: request.hostname, remoteAddress: request.ip, remotePort: request.socket?.remotePort };
       },

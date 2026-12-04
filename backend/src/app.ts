@@ -2,6 +2,8 @@ import Fastify from 'fastify';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 
 import adminAuditRoutes from './routes/admin/audit-routes';
+import adminEventsRoutes from './routes/admin/events-routes';
+import publicEventsRoutes from './routes/public/events-routes';
 import siteArticleRoutes from './routes/admin/site-article-routes';
 import siteMarketingRoutes from './routes/admin/site-marketing-routes';
 import siteMarketingPublicRoutes from './routes/site-marketing-public-routes';
@@ -59,6 +61,8 @@ export function buildApp(options: FastifyServerOptions = { logger: true }): Fast
   fastify.register(siteArticleRoutes, { prefix: '/api/admin/artigos' });
   fastify.register(siteMarketingRoutes, { prefix: '/api/admin/marketing' });
   fastify.register(siteMarketingPublicRoutes, { prefix: '/api/public/ebooks' });
+  fastify.register(publicEventsRoutes, { prefix: '/api/public/events' });
+  fastify.register(adminEventsRoutes, { prefix: '/api/admin/events' });
   fastify.register(adminCompaniesRoutes, { prefix: '/api/admin/companies' });
   fastify.register(monthlyGlpiSettingsRoutes, { prefix: '/api/admin/companies' });
   fastify.register(adminDocsRoutes, { prefix: '/api/admin/docs' });

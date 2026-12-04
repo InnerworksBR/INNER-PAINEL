@@ -1,4 +1,4 @@
-import { LayoutDashboard, Building2, FileText, Users, Settings, LogOut, FileSearch, Boxes, X, UserRound, Shield, ChevronRight, Monitor, Sparkles, Newspaper, Megaphone } from "lucide-react";
+import { LayoutDashboard, Building2, FileText, Users, Settings, LogOut, FileSearch, Boxes, X, UserRound, Shield, ChevronRight, Monitor, Sparkles, Newspaper, Megaphone, CalendarDays } from "lucide-react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useArtigosAccess } from "../context/ArtigosAccessContext";
@@ -23,6 +23,7 @@ const SidebarAdmin = ({ isOpen, onClose }) => {
         { to: "/admin/document-creator", icon: Sparkles, label: 'Docs IA' },
         ...(access === 'allowed' ? [{ to: "/admin/artigos", icon: Newspaper, label: 'Artigos do site' }] : []),
         ...(marketingAccess === 'allowed' ? [{ to: "/admin/marketing", icon: Megaphone, label: 'Marketing' }] : []),
+        { to: "/admin/eventos", icon: CalendarDays, label: 'Eventos' },
         { to: "/admin/usuariosAdmin", icon: Users, label: 'Usuários' },
         { to: "/admin/auditAdmin", icon: FileSearch, label: 'Auditoria' },
         { to: "/admin/inventarioAdmin", icon: Boxes, label: 'Inventário' },

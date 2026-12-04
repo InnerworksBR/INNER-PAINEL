@@ -1,0 +1,124 @@
+import { Readable } from 'node:stream';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { verifyAdmin } from '../../hooks/auth-hook';
+import type { JWTPayload } from '../../types';
+import { writeAdminAuditLog } from '../../services/audit-service';
+import {
+  adminEvent, EventError, eventDonation, eventLocalDate, eventObject, eventsErrorHandler, eventsPublicSite, eventsRpc,
+  eventUuid, parseEventDraft, type EventRegistrationRow, type EventRow,
+} from '../../services/events-service';
+import { eventCheckInParticipants, eventFilters, eventRegistrationCsv, eventSearch, eventSummary, listEventRegistrations } from '../../services/events-admin';
+import { readEventToken } from '../../services/events-tokens';
+
+type Options = { tokenKey?: string; siteUrl?: string; clock?: () => Date };
+type EventParams = { Params: { id: string } };
+type RegistrationParams = { Params: { id: string; registrationId: string } };
+type ListParams = EventParams & { Querystring: Record<string, unknown> };
+type CheckInResult = { outcome: 'recorded' | 'already_checked_in'; checked_in_at: string; donation_received: boolean };
+
+const actor = (request: FastifyRequest) => (request.user as JWTPayload).user.id;
+export default async function adminEventsRoutes(fastify: FastifyInstance, options: Options) {
+  const db = fastify.supabaseAdmin;
+  const site = eventsPublicSite(options.siteUrl);
+  const tokenKey = options.tokenKey ?? process.env.EVENTS_TOKEN_SECRET ?? '';
+  const now = () => (options.clock?.() ?? new Date()).toISOString();
+  const readEvent = async (input: string) => {
+    const { data, error } = await db.from('events').select('*').eq('id', eventUuid(input)).maybeSingle();
+    if (error) throw new Error('Could not load event');
+    if (!data) throw new EventError('event_not_found');
+    return data as EventRow;
+  };
+  const audit = (request: FastifyRequest, id: string, action: string, summary: string, metadata?: Record<string, unknown>) =>
+    writeAdminAuditLog(db, request, { action, entityType: 'event', entityId: id, summary, metadata });
+  fastify.addHook('onRequest', async (_request, reply) => { reply.header('Cache-Control', 'private, no-store'); });
+  fastify.addHook('preHandler', fastify.authenticate);
+  fastify.addHook('preHandler', verifyAdmin);
+  fastify.setErrorHandler(eventsErrorHandler);
+
+  fastify.get('/', async () => {
+    const { data, error } = await db.from('events').select('*').order('created_at', { ascending: false }).limit(500);
+    if (error) throw new Error('Could not list events');
+    return { events: ((data ?? []) as EventRow[]).map(row => adminEvent(row, site)) };
+  });
+  fastify.post('/', { bodyLimit: 32_768 }, async (request, reply) => {
+    const row = await eventsRpc<EventRow>(db, 'events_save', { p_id: null, p_data: parseEventDraft(request.body), p_now: now() });
+    return reply.code(201).send(adminEvent(row, site));
+  });
+  fastify.get<EventParams>('/:id', async request => adminEvent(await readEvent(request.params.id), site));
+  fastify.patch<EventParams>('/:id', { bodyLimit: 32_768 }, async request => {
+    const row = await eventsRpc<EventRow>(db, 'events_save', { p_id: eventUuid(request.params.id), p_data: parseEventDraft(request.body), p_now: now() });
+    return adminEvent(row, site);
+  });
+  fastify.post<EventParams>('/:id/publish', async request => {
+    const id = eventUuid(request.params.id);
+    const row = await eventsRpc<EventRow>(db, 'events_publish', { p_event_id: id, p_now: now() });
+    await audit(request, id, 'event_publish', 'Evento publicado');
+    return adminEvent(row, site);
+  });
+  fastify.get<ListParams>('/:id/registrations', async request => {
+    const event = await readEvent(request.params.id);
+    const page = Math.min(10000, Math.max(1, Number.parseInt(String(request.query.page ?? '1'), 10) || 1));
+    const pageSize = Math.min(100, Math.max(1, Number.parseInt(String(request.query.pageSize ?? '25'), 10) || 25));
+    return listEventRegistrations(db, event.id, eventLocalDate(event.starts_at), eventFilters(request.query), page, pageSize);
+  });
+  fastify.get<ListParams>('/:id/registrations.csv', async (request, reply) => {
+    const event = await readEvent(request.params.id);
+    const csv = eventRegistrationCsv(db, event.id, eventFilters(request.query));
+    const start = await csv.next(); // Surface database errors before transmitting download headers.
+    await audit(request, event.id, 'event_export', 'Inscrições exportadas');
+    async function* body() {
+      if (!start.done) yield start.value;
+      yield* csv;
+    }
+    return reply.type('text/csv; charset=utf-8').header('Content-Disposition', 'attachment; filename="inscricoes-' + event.slug + '.csv"').send(Readable.from(body()));
+  });
+  fastify.get<EventParams>('/:id/summary', async request => {
+    const event = await readEvent(request.params.id);
+    return eventSummary(db, event.id);
+  });
+  fastify.post<RegistrationParams>('/:id/registrations/:registrationId/decision', { bodyLimit: 1024 }, async request => {
+    const id = eventUuid(request.params.id);
+    const registrationId = eventUuid(request.params.registrationId);
+    const decision = eventObject(request.body).decision;
+    if (decision !== 'approve' && decision !== 'reject') throw new EventError('invalid_input');
+    const row = await eventsRpc<EventRegistrationRow>(db, 'events_decide', {
+      p_event_id: id, p_registration_id: registrationId, p_decision: decision, p_actor_id: actor(request), p_now: now(),
+    });
+    await audit(request, id, 'event_registration_' + decision, 'Decisão sobre inscrição', { registrationId });
+    return { status: row.status };
+  });
+  fastify.post<RegistrationParams>('/:id/registrations/:registrationId/resend-ticket', { bodyLimit: 1024 }, async request => {
+    const id = eventUuid(request.params.id);
+    const registrationId = eventUuid(request.params.registrationId);
+    const requestId = eventUuid(eventObject(request.body).requestId);
+    await eventsRpc(db, 'events_resend_ticket', { p_event_id: id, p_registration_id: registrationId, p_request_id: requestId, p_now: now() });
+    await audit(request, id, 'event_ticket_resend', 'Reenvio de ingresso solicitado', { registrationId });
+    return { accepted: true };
+  });
+  fastify.post<EventParams>('/:id/check-in/lookup', { bodyLimit: 1024 }, async request => {
+    const event = await readEvent(request.params.id);
+    if (event.status !== 'published') throw new EventError('event_not_found');
+    const input = eventObject(request.body);
+    let lookup: { ticketId: string } | { query: string };
+    if ('qrToken' in input) {
+      const token = readEventToken(tokenKey, 'check-in', input.qrToken);
+      if (!token || token.eventId !== event.id) throw new EventError('ticket_unavailable');
+      lookup = { ticketId: token.subjectId };
+    } else {
+      const query = eventSearch(input.query);
+      if (query.length < 2) throw new EventError('invalid_input', 'Informe ao menos duas letras do nome ou e-mail.');
+      lookup = { query };
+    }
+    return { participants: await eventCheckInParticipants(db, event.id, lookup), donation: eventDonation(event) };
+  });
+  fastify.post<EventParams>('/:id/check-in', { bodyLimit: 1024 }, async request => {
+    const id = eventUuid(request.params.id);
+    const input = eventObject(request.body);
+    const registrationId = eventUuid(input.registrationId);
+    if (typeof input.donationReceived !== 'boolean') throw new EventError('invalid_input');
+    const result = await eventsRpc<CheckInResult>(db, 'events_check_in', {
+      p_event_id: id, p_registration_id: registrationId, p_donation_received: input.donationReceived, p_actor_id: actor(request), p_now: now(),
+    });
+    return { outcome: result.outcome, checkedInAt: result.checked_in_at, donationReceived: result.donation_received };
+  });
+}

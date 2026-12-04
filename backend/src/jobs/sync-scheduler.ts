@@ -4,6 +4,7 @@ import { syncTickets } from '../services/glpi-service';
 import { syncMS365Metrics } from '../services/ms-graph-service';
 import { isDetailedLoggingEnabled } from '../services/settings-service';
 import { runMonthlyGlpiReports } from './monthly-glpi-reports';
+import { runEventEmailDeliveries } from './event-email-deliveries';
 
 const SCHEDULED_SYNC_TYPES = ['glpi', 'ms365'] as const;
 export const NETWORK_RAW_RETENTION_CRON = '0 0 * * * *';
@@ -78,6 +79,21 @@ export function startSyncScheduler(supabaseAdmin: SupabaseClient): void {
   const runReports = () => runMonthlyGlpiReports(supabaseAdmin).catch(err => console.error('[RELATORIO GLPI] Erro no agendador:', err.message));
   cron.schedule('0 * * * *', runReports, { timezone: 'America/Sao_Paulo' });
   void runReports();
+
+  let eventMailRunning = false;
+  const runEventMail = async () => {
+    if (eventMailRunning) return;
+    eventMailRunning = true;
+    try {
+      await runEventEmailDeliveries(supabaseAdmin);
+    } catch {
+      console.error('[EVENTOS] Falha ao processar a fila de e-mails.');
+    } finally {
+      eventMailRunning = false;
+    }
+  };
+  cron.schedule('* * * * *', runEventMail, { noOverlap: true });
+  void runEventMail();
 
   cron.schedule(NETWORK_RAW_RETENTION_CRON, async () => {
     await purgeRetainedAgentData(supabaseAdmin);
