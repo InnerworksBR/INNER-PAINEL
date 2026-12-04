@@ -5,6 +5,7 @@ import { syncMS365Metrics } from '../services/ms-graph-service';
 import { isDetailedLoggingEnabled } from '../services/settings-service';
 import { runMonthlyGlpiReports } from './monthly-glpi-reports';
 import { runEventEmailDeliveries } from './event-email-deliveries';
+import { eventsMicrosoftMail } from '../services/events-mail';
 
 const SCHEDULED_SYNC_TYPES = ['glpi', 'ms365'] as const;
 export const NETWORK_RAW_RETENTION_CRON = '0 0 * * * *';
@@ -81,18 +82,22 @@ export function startSyncScheduler(supabaseAdmin: SupabaseClient): void {
   void runReports();
 
   let eventMailRunning = false;
+  let eventReminderMinute = -1;
   const runEventMail = async () => {
     if (eventMailRunning) return;
     eventMailRunning = true;
     try {
-      await runEventEmailDeliveries(supabaseAdmin);
+      const minute = Math.floor(Date.now() / 60_000);
+      await runEventEmailDeliveries(supabaseAdmin, { enqueueReminders: minute !== eventReminderMinute });
+      eventReminderMinute = minute;
     } catch {
       console.error('[EVENTOS] Falha ao processar a fila de e-mails.');
     } finally {
       eventMailRunning = false;
     }
   };
-  cron.schedule('* * * * *', runEventMail, { noOverlap: true });
+  const eventMailSchedule = eventsMicrosoftMail(supabaseAdmin) ? '*/3 * * * * *' : '* * * * *';
+  cron.schedule(eventMailSchedule, runEventMail, { noOverlap: true });
   void runEventMail();
 
   cron.schedule(NETWORK_RAW_RETENTION_CRON, async () => {

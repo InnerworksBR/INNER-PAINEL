@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyError, FastifyInstance, FastifyRequest } from 'fastify';
 import { verifyAdmin } from '../../hooks/auth-hook';
 import type { JWTPayload } from '../../types';
 import { writeAdminAuditLog } from '../../services/audit-service';
@@ -8,7 +8,9 @@ import {
   eventUuid, parseEventDraft, type EventRegistrationRow, type EventRow,
 } from '../../services/events-service';
 import { eventCheckInParticipants, eventFilters, eventRegistrationCsv, eventSearch, eventSummary, listEventRegistrations } from '../../services/events-admin';
+import { eventMailStatus, eventsMicrosoftMail } from '../../services/events-mail';
 import { readEventToken } from '../../services/events-tokens';
+import { MarketingError } from '../../services/site-marketing';
 
 type Options = { tokenKey?: string; siteUrl?: string; clock?: () => Date };
 type EventParams = { Params: { id: string } };
@@ -34,6 +36,29 @@ export default async function adminEventsRoutes(fastify: FastifyInstance, option
   fastify.addHook('preHandler', fastify.authenticate);
   fastify.addHook('preHandler', verifyAdmin);
   fastify.setErrorHandler(eventsErrorHandler);
+
+  await fastify.register(async routes => {
+    const microsoft = eventsMicrosoftMail(db);
+    function requireMicrosoft() {
+      if (!microsoft) throw new EventError('unavailable', 'Cadastre o aplicativo Microsoft Entra para habilitar o login.');
+      return microsoft;
+    }
+    routes.setErrorHandler<FastifyError>((error, request, reply) => {
+      if (error instanceof MarketingError) return reply.code(error.statusCode).send({ error: error.message });
+      return eventsErrorHandler(error, request, reply);
+    });
+    routes.get('/email', async () => eventMailStatus(microsoft));
+    routes.post('/email/microsoft/start', { bodyLimit: 4096 }, async request =>
+      requireMicrosoft().start(actor(request), request.body));
+    routes.post('/email/microsoft/finish', { bodyLimit: 16384 }, async request => {
+      const status = await requireMicrosoft().complete(actor(request), request.body);
+      return { ...status, mode: 'microsoft' };
+    });
+    routes.delete('/email/microsoft', async (_request, reply) => {
+      await requireMicrosoft().disconnect();
+      return reply.code(204).send();
+    });
+  });
 
   fastify.get('/', async () => {
     const { data, error } = await db.from('events').select('*').order('created_at', { ascending: false }).limit(500);

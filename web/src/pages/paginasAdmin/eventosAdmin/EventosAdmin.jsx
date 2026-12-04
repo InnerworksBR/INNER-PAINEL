@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { ArrowLeft, CalendarDays, ExternalLink, Plus, QrCode } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ExternalLink, Mail, Plus, QrCode } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { EVENTS_ADMIN_PATH, eventsApi } from '../../../services/events-api';
+import { EVENTS_ADMIN_PATH, EVENTS_EMAIL_PATH, eventsApi } from '../../../services/events-api';
 import { ArticleStatus, articleCard, primaryButton, secondaryButton } from '../Artigos/ArticleUi';
 import EventoForm from './EventoForm';
 import InscricoesEvento from './InscricoesEvento';
@@ -15,7 +15,10 @@ export function EventsAdmin() {
         <h1 className="flex items-center gap-3 text-2xl font-bold text-slate-900">
           <CalendarDays className="text-blue-700" aria-hidden="true" /> Eventos
         </h1>
-        <Link className={primaryButton} to={EVENTS_ADMIN_PATH + '/novo'}><Plus size={18} aria-hidden="true" /> Novo evento</Link>
+        <div className="flex flex-wrap gap-2">
+          <Link className={secondaryButton} to={EVENTS_EMAIL_PATH}><Mail size={16} aria-hidden="true" /> Configurações de e-mail</Link>
+          <Link className={primaryButton} to={EVENTS_ADMIN_PATH + '/novo'}><Plus size={18} aria-hidden="true" /> Novo evento</Link>
+        </div>
       </header>
       <EventQueryStatus query={list} loading="Carregando eventos…" />
       {list.data?.length === 0 && <p className={articleCard + ' p-5 text-sm text-slate-600'}>Nenhum evento cadastrado.</p>}

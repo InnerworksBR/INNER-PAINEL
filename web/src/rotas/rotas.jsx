@@ -33,6 +33,7 @@ import ContactsPanel from "../pages/paginasAdmin/Marketing/ContactsPanel";
 import CampaignsPanel from "../pages/paginasAdmin/Marketing/CampaignsPanel";
 import MarketingEmailPanel from "../pages/paginasAdmin/Marketing/MarketingEmailPanel";
 import { EventDetail, EventsAdmin } from "../pages/paginasAdmin/eventosAdmin/EventosAdmin";
+import EventEmailSettings from "../pages/paginasAdmin/eventosAdmin/EventEmailSettings";
 import CheckInEvento from "../pages/paginasAdmin/eventosAdmin/CheckInEvento";
 
 // Route Protection
@@ -115,6 +116,7 @@ export const router = createBrowserRouter([
         ],
       },
       { path: "eventos", element: <EventsAdmin /> },
+      { path: "eventos/email", element: <EventEmailSettings /> },
       { path: "eventos/:eventId", element: <EventDetail /> },
       { path: "eventos/:eventId/check-in", element: <CheckInEvento /> },
       { path: "conta", element: <Conta /> },

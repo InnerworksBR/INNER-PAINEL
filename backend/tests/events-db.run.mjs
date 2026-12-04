@@ -90,7 +90,7 @@ async function concurrent({ name, first, second, expected, waits = true }) {
 let started = false;
 try {
   docker(["run", "--rm", "-d", "--network", "none", "--name", container,
-    "-e", "POSTGRES_PASSWORD=events-local-test", "postgres:17-alpine"]);
+    "-e", "POSTGRES_PASSWORD=events-local-test", process.env.EVENTS_TEST_POSTGRES_IMAGE ?? "postgres:17-alpine"]);
   started = true;
   await until(() => {
     const result = spawnSync("docker", ["exec", container, "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]);
@@ -99,6 +99,10 @@ try {
   psql("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;");
   psql(readFileSync(new URL("../migration_033_events.sql", import.meta.url), "utf8"));
   psql(readFileSync(new URL("./events-db.integration.sql", import.meta.url), "utf8"));
+  const mailMigration = readFileSync(new URL("../migration_034_events_microsoft_mail.sql", import.meta.url), "utf8");
+  psql(mailMigration);
+  psql(mailMigration);
+  psql(readFileSync(new URL("./events-microsoft-mail.integration.sql", import.meta.url), "utf8"));
 
   await concurrent({
     name: "events_approval_race",

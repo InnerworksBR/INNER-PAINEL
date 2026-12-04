@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import api from '../../../services/api';
 import { EventDetail, EventsAdmin } from './EventosAdmin';
 import CheckInEvento from './CheckInEvento';
+import EventEmailSettings from './EventEmailSettings';
 
 vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
 const cameraDecoder = vi.hoisted(() => vi.fn());
@@ -38,6 +39,7 @@ function open(path) {
     <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/admin/eventos" element={<EventsAdmin />} />
+        <Route path="/admin/eventos/email" element={<EventEmailSettings />} />
         <Route path="/admin/eventos/:eventId" element={<EventDetail />} />
         <Route path="/admin/eventos/:eventId/check-in" element={<CheckInEvento />} />
       </Routes>
@@ -71,6 +73,30 @@ describe('Eventos no painel', () => {
     fireEvent.click(link);
     expect(await screen.findByRole('heading', { name: 'Encontro Inner' })).toBeInTheDocument();
     expect(screen.getByDisplayValue('2027-01-17T14:00')).toBeInTheDocument();
+  });
+
+  it('abre as configurações de e-mail com uma conexão Microsoft própria dos Eventos', async () => {
+    setupGet();
+    api.get.mockResolvedValueOnce({ data: { events: [event] } }).mockResolvedValueOnce({
+      data: { configured: true, connected: false, mode: 'microsoft', mailbox: null, username: null },
+    });
+    open('/admin/eventos');
+    fireEvent.click(await screen.findByRole('link', { name: 'Configurações de e-mail' }));
+    expect(await screen.findByRole('button', { name: 'Conectar Microsoft' })).toBeInTheDocument();
+    expect(screen.getByLabelText('E-mail da caixa remetente')).toBeRequired();
+    expect(screen.getByLabelText(/Conta Microsoft para autenticação/)).not.toBeRequired();
+  });
+
+  it('finaliza o retorno da Microsoft no fluxo de Eventos uma só vez e exibe a caixa', async () => {
+    const pending = { configured: true, connected: false, mode: 'microsoft', mailbox: null, username: null };
+    api.get.mockResolvedValueOnce({ data: pending }).mockResolvedValue({
+      data: { ...pending, connected: true, mailbox: 'eventos@empresa.test', username: 'operador@empresa.test' },
+    });
+    api.post.mockResolvedValue({ data: {} });
+    open('/admin/eventos/email?code=login-code&state=login-state');
+    expect(await screen.findByText('eventos@empresa.test')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Desconectar Microsoft' })).toBeEnabled();
+    expect(api.post).toHaveBeenCalledExactlyOnceWith(eventsPath + '/email/microsoft/finish', { code: 'login-code', state: 'login-state' });
   });
 
   it('salva a quantidade configurada como decimal e publica o rascunho', async () => {

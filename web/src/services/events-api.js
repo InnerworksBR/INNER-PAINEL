@@ -1,12 +1,18 @@
 import api from './api';
 
 export const EVENTS_ADMIN_PATH = '/admin/eventos';
+export const EVENTS_EMAIL_PATH = EVENTS_ADMIN_PATH + '/email';
+const EMAIL_API = '/admin/events/email';
 
 function eventPath(eventId) {
   return eventId ? '/admin/events/' + encodeURIComponent(eventId) : '/admin/events';
 }
 
 export const eventsApi = {
+  emailSettings: (_id, { signal } = {}) => api.get(EMAIL_API, { signal }).then(response => response.data),
+  connectEmail: (mailbox, username) => api.post(EMAIL_API + '/microsoft/start', { mailbox, username }).then(response => response.data),
+  finishEmail: (code, state) => api.post(EMAIL_API + '/microsoft/finish', { code, state }),
+  disconnectEmail: () => api.delete(EMAIL_API + '/microsoft'),
   list: (eventId, { signal } = {}) => api.get(eventPath(eventId), { signal }).then(response => response.data.events),
   get: (eventId, { signal } = {}) => api.get(eventPath(eventId), { signal }).then(response => response.data),
   create: event => api.post(eventPath(), event).then(response => response.data),

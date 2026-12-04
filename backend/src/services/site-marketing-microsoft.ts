@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes }
 import type { SupabaseClient } from '@supabase/supabase-js';
 import nodemailer from 'nodemailer';
 import {
-  MarketingError, marketingEmail, marketingObject, marketingRpc, type MarketingConfig, type MarketingMailConfig,
+  MarketingError, marketingEmail, marketingObject, type MarketingConfig, type MarketingMailConfig,
 } from './site-marketing';
 
 const scope = 'https://outlook.office.com/SMTP.Send offline_access';
@@ -50,12 +50,15 @@ export class MicrosoftMarketingMail {
     private readonly clientSecret: string,
     private readonly redirectUri: string,
     private readonly key: Buffer,
+    private readonly rpcName: 'site_marketing_microsoft_mail' | 'events_microsoft_mail' = 'site_marketing_microsoft_mail',
   ) {
     this.oauthUrl = 'https://login.microsoftonline.com/' + tenant + '/oauth2/v2.0';
   }
 
-  private rpc<T>(operation: string, fields: Record<string, unknown> = {}) {
-    return marketingRpc<T>(this.db, 'microsoft_mail', operation, fields);
+  private async rpc<T>(operation: string, fields: Record<string, unknown> = {}): Promise<T> {
+    const { data, error } = await this.db.rpc(this.rpcName, { p_operation: operation, p_data: fields });
+    if (error) throw error;
+    return data as T;
   }
 
   private seal(grant: Grant, mailbox: string) {
@@ -188,14 +191,20 @@ export class MicrosoftMarketingMail {
   }
 }
 
-export function microsoftMarketingMail(db: SupabaseClient, config: MarketingConfig, env = process.env) {
+export function microsoftSmtpMail(db: SupabaseClient, section: 'marketing' | 'eventos', panelOrigin: string | null,
+  tokenSecret: string | null, env = process.env) {
   const tenant = env.SITE_MARKETING_MICROSOFT_TENANT_ID?.trim();
   const client = env.SITE_MARKETING_MICROSOFT_CLIENT_ID?.trim();
   const secret = env.SITE_MARKETING_MICROSOFT_CLIENT_SECRET;
-  if (!config.enabled || !tenant || !uuid.test(tenant) || !client || !uuid.test(client) || !secret ||
-      !config.panelOrigin || !config.tokenSecret) return null;
-  const key = createHmac('sha256', config.tokenSecret).update('site-marketing-microsoft-mail').digest();
-  return new MicrosoftMarketingMail(db, tenant, client, secret, config.panelOrigin + '/admin/marketing/email', key);
+  if (!tenant || !uuid.test(tenant) || !client || !uuid.test(client) || !secret || !panelOrigin || !tokenSecret) return null;
+  const events = section === 'eventos';
+  const key = createHmac('sha256', tokenSecret).update(events ? 'events-microsoft-mail' : 'site-marketing-microsoft-mail').digest();
+  return new MicrosoftMarketingMail(db, tenant, client, secret, panelOrigin + '/admin/' + section + '/email', key,
+    events ? 'events_microsoft_mail' : 'site_marketing_microsoft_mail');
+}
+
+export function microsoftMarketingMail(db: SupabaseClient, config: MarketingConfig, env = process.env) {
+  return config.enabled ? microsoftSmtpMail(db, 'marketing', config.panelOrigin, config.tokenSecret, env) : null;
 }
 
 export async function marketingMailAvailability(config: MarketingConfig, microsoft: MicrosoftMarketingMail | null) {

@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import nodemailer from 'nodemailer';
+import Fastify from 'fastify';
+import adminEvents from '../src/routes/admin/events-routes';
+import publicEvents from '../src/routes/public/events-routes';
 import { runEventEmailDeliveries } from '../src/jobs/event-email-deliveries';
 
 const eventId = '43c7eb7d-41df-49ea-9836-a0638dd97c78';
@@ -86,4 +90,104 @@ test('worker schedules known temporary errors and holds outcomes of unknown SMTP
     assert.equal(finalized[0].p_status, status);
     assert.equal(finalized[0].p_next_attempt_at, status === 'pending' ? '2026-12-04T13:11:00.000Z' : null);
   }
+});
+
+test('a caixa conectada por um administrador envia os e-mails de Eventos e pausa a fila se o login for revogado', async t => {
+  const old = { ...process.env };
+  Object.assign(process.env, {
+    SITE_MARKETING_MICROSOFT_TENANT_ID: 'bc908162-7310-4e53-8c9e-a13e9c821c5d',
+    SITE_MARKETING_MICROSOFT_CLIENT_ID: '13cd1e4a-9ad8-4a17-a740-0d0c0a388458',
+    SITE_MARKETING_MICROSOFT_CLIENT_SECRET: 'entra-test-secret',
+    SITE_MARKETING_PANEL_ORIGIN: 'https://portal.example',
+    EVENTS_PUBLIC_SITE_URL: 'https://events.example',
+    EVENTS_TOKEN_SECRET: 'test-event-signing-key-long-enough',
+    SMTP_HOST: '', SMTP_USER: '', SMTP_PASSWORD: '', SMTP_FROM: '',
+  });
+  t.after(() => {
+    for (const key of Object.keys(process.env)) if (!(key in old)) delete process.env[key];
+    Object.assign(process.env, old);
+  });
+
+  const actorId = '50150a8d-890c-445d-9a42-d0d320e071cf';
+  const { db, finalized } = workerFixture();
+  let owner = actorId;
+  let pending: Record<string, unknown> = {};
+  let connected: Record<string, unknown> | null = null;
+  const originalRpc = db.rpc.bind(db);
+  db.rpc = (async (name: string, args: Record<string, unknown>) => {
+    if (name !== 'events_microsoft_mail') return originalRpc(name, args);
+    const input = args.p_data as Record<string, unknown>;
+    const status = () => ({ connected: Boolean(connected), mailbox: connected?.mailbox ?? null, username: connected?.username ?? null });
+    let data: unknown;
+    switch (args.p_operation) {
+      case 'status': data = status(); break;
+      case 'begin': pending = { ...input, id: 'pending-login' }; data = true; break;
+      case 'take': data = input.actor === pending.actor && input.stateHash === pending.stateHash ? pending : null; break;
+      case 'connect': connected = { ...input, id: 'connection' }; data = true; break;
+      case 'credentials': data = connected; break;
+      case 'reserve': data = Boolean(connected); break;
+      case 'invalidate': connected = null; data = true; break;
+      default: assert.fail('Unexpected OAuth operation ' + args.p_operation);
+    }
+    return { data, error: null };
+  }) as typeof db.rpc;
+  const app = Fastify();
+  t.after(() => app.close());
+  app.decorate('supabaseAdmin', db);
+  app.decorate('authenticate', async request => { request.user = { user: { id: owner, role: request.headers['x-fixture-role'] as string ?? 'admin' } }; });
+  app.register(adminEvents, { prefix: '/api/admin/events' });
+  app.register(publicEvents, { prefix: '/api/public/events', proxyKey: 'test-event-proxy-secret' });
+  const endpoint = '/api/admin/events/email';
+  const registration = '/api/public/events/encontro/registrations';
+  const headers = { 'x-events-proxy-key': 'test-event-proxy-secret' };
+  assert.equal((await app.inject({ method: 'POST', url: registration, headers, payload: {} })).statusCode, 503);
+  assert.equal((await app.inject({ url: endpoint, headers: { 'x-fixture-role': 'user' } })).statusCode, 403);
+  assert.deepEqual((await app.inject(endpoint)).json(), { configured: true, connected: false, mailbox: null, username: null, mode: 'microsoft' });
+
+  const response = await app.inject({ method: 'POST', url: endpoint + '/microsoft/start',
+    payload: { mailbox: 'eventos@empresa.test', username: 'operador@empresa.test' } });
+  assert.equal(response.statusCode, 200, response.body);
+  const url = new URL(response.json().authorizationUrl);
+  assert.equal(url.origin, 'https://login.microsoftonline.com');
+  assert.equal(url.searchParams.get('redirect_uri'), 'https://portal.example/admin/eventos/email');
+  assert.equal(url.searchParams.get('login_hint'), 'operador@empresa.test');
+  assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+
+  const code = 'synthetic-code';
+  const finish = () => app.inject({ method: 'POST', url: endpoint + '/microsoft/finish',
+    payload: { code, state: url.searchParams.get('state') } });
+  owner = registrationId;
+  assert.equal((await finish()).statusCode, 422);
+  owner = actorId;
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    const body = init.body as URLSearchParams;
+    assert.equal(body.get('code_verifier'), pending.verifier);
+    assert.equal(body.get('code'), code);
+    return Response.json({ access_token: 'test-token', refresh_token: 'test-refresh', expires_in: 3600 });
+  });
+  let sent: { from: string; to: string; attachments: { cid: string }[] } | undefined;
+  t.mock.method(nodemailer, 'createTransport', options => {
+    assert.equal(options.host, 'smtp.office365.com');
+    assert.equal(options.requireTLS, true);
+    assert.equal(options.auth.accessToken, 'test-token');
+    return {
+      async verify() { return true; },
+      async sendMail(mail) {
+        sent = mail;
+        throw Object.assign(new Error('rejected before delivery'), { responseCode: 535 });
+      },
+      close() {},
+    };
+  });
+  const finishResponse = await finish();
+  assert.equal(finishResponse.statusCode, 200, finishResponse.body);
+  assert.deepEqual(finishResponse.json(), { configured: true, connected: true, mailbox: 'eventos@empresa.test', username: 'operador@empresa.test', mode: 'microsoft' });
+  assert.equal((await app.inject({ method: 'POST', url: registration, headers, payload: {} })).statusCode, 422);
+  await runEventEmailDeliveries(db, { now });
+  assert.equal(sent?.from, 'eventos@empresa.test');
+  assert.equal(sent?.to, 'patricia@testcorp.example');
+  assert.equal(sent?.attachments[0].cid, 'event-ticket');
+  assert.equal(finalized[0].p_status, 'pending');
+  assert.equal(finalized[0].p_error, 'smtp_microsoft_reconnect');
+  assert.equal((await app.inject({ method: 'POST', url: registration, headers, payload: {} })).statusCode, 503);
 });

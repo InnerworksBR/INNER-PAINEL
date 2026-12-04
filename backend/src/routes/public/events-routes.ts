@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import type { FastifyInstance } from 'fastify';
-import { eventSmtpSettings } from '../../services/events-mail';
+import { eventsMicrosoftMail, eventSmtpSettings } from '../../services/events-mail';
 import {
   approvedCounts, EventError, eventObject, eventSlug, eventsErrorHandler, eventsPublicSite, eventsRpc,
   parseEventRegistration, publicEvent, type EventRegistrationRow, type EventRow,
@@ -15,7 +15,8 @@ export default async function publicEventsRoutes(fastify: FastifyInstance, optio
   const db = fastify.supabaseAdmin;
   const proxyKey = options.proxyKey ?? process.env.EVENTS_PROXY_KEY ?? '';
   const tokenKey = options.tokenKey ?? process.env.EVENTS_TOKEN_SECRET ?? '';
-  const mailReady = options.mailReady ?? Boolean(eventsPublicSite() && eventSmtpSettings());
+  const site = eventsPublicSite();
+  const microsoft = eventsMicrosoftMail(db);
   const clock = options.clock ?? (() => new Date());
   const readPublished = async (slug: string) => {
     const { data, error } = await db.from('events').select('*').eq('slug', eventSlug(slug)).eq('status', 'published').maybeSingle();
@@ -48,6 +49,7 @@ export default async function publicEventsRoutes(fastify: FastifyInstance, optio
   });
   fastify.post<Params>('/:slug/registrations', { bodyLimit: 8192 }, async (request, reply) => {
     authorizeProxy(request.headers['x-events-proxy-key']);
+    const mailReady = options.mailReady ?? Boolean(site && (microsoft ? (await microsoft.status()).connected : eventSmtpSettings()));
     if (!mailReady) throw new EventError('unavailable');
     const visitor = request.headers['x-events-client-ip'];
     const ip = typeof visitor === 'string' && isIP(visitor) ? visitor : 'shared-site-proxy';

@@ -1,5 +1,8 @@
 import nodemailer from 'nodemailer';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { eventDonation, eventTimezone, formatEventDonation, type EventRow } from './events-service';
+import { marketingConfig } from './site-marketing';
+import { microsoftSmtpMail } from './site-marketing-microsoft';
 
 export type EventEmailKind = 'verification' | 'confirmation' | 'reminder';
 const escape = (text: string) => text.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]!));
@@ -50,4 +53,16 @@ export function eventSmtpSettings() {
 export function configuredEventMailer() {
   const settings = eventSmtpSettings();
   return settings ? { from: settings.from, transport: nodemailer.createTransport(settings.options) } : null;
+}
+
+export function eventsMicrosoftMail(db: SupabaseClient, env = process.env) {
+  const tokenSecret = env.EVENTS_TOKEN_SECRET;
+  if (!tokenSecret || tokenSecret.length < 32 || /\s/.test(tokenSecret)) return null;
+  return microsoftSmtpMail(db, 'eventos', marketingConfig(env).panelOrigin, tokenSecret, env);
+}
+
+export async function eventMailStatus(microsoft: ReturnType<typeof eventsMicrosoftMail>) {
+  if (microsoft) return { ...await microsoft.status(), mode: 'microsoft' as const };
+  const smtp = eventSmtpSettings();
+  return { configured: false, connected: false, mailbox: smtp?.from ?? null, username: null, mode: smtp ? 'smtp' : 'none' };
 }
