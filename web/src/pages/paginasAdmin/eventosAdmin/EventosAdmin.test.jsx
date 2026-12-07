@@ -47,10 +47,12 @@ function open(path) {
   );
 }
 
-function setupGet({ record = event, registrations = [applicant] } = {}) {
+function setupGet({ record = event, registrations = [applicant], promoCodes = [] } = {}) {
   api.get.mockImplementation(async (path) => {
     if (path === eventsPath) return { data: { events: [record] } };
     if (path === eventPath) return { data: record };
+    if (path === eventPath + '/promo-codes') return { data: { promoCodes } };
+    if (path === eventPath + '/share-qr') return { data: new Blob(['fixture'], { type: 'image/png' }) };
     if (path === eventPath + '/summary') return { data: summary };
     if (path === eventPath + '/registrations') return { data: { registrations, page: 1, pageSize: 25, total: registrations.length } };
     if (path === eventPath + '/registrations.csv') return { data: new Blob(['Evento,Inscrito']) };
@@ -205,21 +207,51 @@ describe('Eventos no painel', () => {
     expect(api.post).toHaveBeenCalledWith(eventPath + '/publish');
   });
 
-  it('configura um código promocional e remove o código pelo editor do evento', async () => {
-    setupGet();
-    api.patch.mockResolvedValueOnce({ data: { ...event, promoCodeConfigured: true } })
-      .mockResolvedValueOnce({ data: { ...event, promoCodeConfigured: false } });
+  it('cria um segundo código e revoga apenas o código escolhido', async () => {
+    const first = { id: 'first', label: 'Parceiros', code_hint: '•••026', revoked_at: null };
+    const second = { id: 'second', label: 'Equipe', code_hint: '•••027', revoked_at: null };
+    setupGet({ promoCodes: [first] });
+    api.post.mockResolvedValueOnce({ data: second });
+    api.delete.mockResolvedValueOnce({ status: 204 });
     open('/admin/eventos/spring');
-    const code = await screen.findByLabelText('Código promocional');
-    fireEvent.change(code, { target: { value: 'VIP-2026' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
-    const remove = await screen.findByLabelText('Remover código ativo');
-    expect(code).toHaveValue('');
-    expect(api.patch).toHaveBeenLastCalledWith(eventPath, expect.objectContaining({ promoCode: 'VIP-2026' }));
-    fireEvent.click(remove);
-    fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
-    await waitFor(() => expect(screen.queryByLabelText('Remover código ativo')).not.toBeInTheDocument());
-    expect(api.patch).toHaveBeenLastCalledWith(eventPath, expect.objectContaining({ promoCode: null }));
+
+    const code = await screen.findByLabelText('Novo código promocional');
+    fireEvent.change(code, { target: { value: 'VIP-2027' } });
+    fireEvent.change(screen.getByLabelText('Nome de referência (opcional)'), { target: { value: 'Equipe' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Criar código' }));
+    expect(await screen.findByRole('button', { name: 'Revogar código Equipe •••027' })).toBeInTheDocument();
+    expect(api.post).toHaveBeenLastCalledWith(eventPath + '/promo-codes', { code: 'VIP-2027', label: 'Equipe' });
+    fireEvent.click(screen.getByRole('button', { name: 'Revogar código Parceiros •••026' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Revogar código' })).getByRole('button', { name: 'Confirmar revogação' }));
+    expect(await screen.findByText('Revogado')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Revogar código Equipe •••027' })).toBeInTheDocument();
+    expect(api.delete).toHaveBeenCalledWith(eventPath + '/promo-codes/first');
+  });
+
+  it('altera o endereço publicado e compartilha o endereço salvo em QR Code', async () => {
+    setupGet({ record: published });
+    vi.stubGlobal('URL', Object.assign(class extends URL {}, {
+      createObjectURL: vi.fn(() => 'blob:event-qr'), revokeObjectURL: vi.fn(),
+    }));
+    const newUrl = 'https://innerworks.test/eventos/endereco-personalizado';
+    api.patch.mockResolvedValueOnce({ data: { ...published, slug: 'endereco-personalizado', publicUrl: newUrl } });
+    open('/admin/eventos/spring?aba=configuracao');
+
+    const slug = await screen.findByLabelText('Identificador no site');
+    expect(slug).not.toHaveAttribute('readonly');
+    expect(screen.getByText(/1600 × 900 px/)).toBeInTheDocument();
+    fireEvent.change(slug, { target: { value: 'endereco-personalizado' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar evento' }));
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Abrir página pública' })).toHaveAttribute('href', newUrl));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Compartilhar evento' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Compartilhar evento' }));
+    expect(dialog.getByLabelText('Link do evento')).toHaveValue(newUrl);
+    const download = await dialog.findByRole('link', { name: 'Baixar QR Code' });
+    expect(download).toHaveAttribute('href', 'blob:event-qr');
+    expect(download).toHaveAttribute('download', 'endereco-personalizado-qr.png');
+    fireEvent.click(dialog.getByRole('button', { name: 'Fechar' }));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:event-qr');
   });
 
   it('identifica inscrições aprovadas por código na lista administrativa', async () => {

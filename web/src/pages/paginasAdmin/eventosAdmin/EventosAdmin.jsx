@@ -4,6 +4,8 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { EVENTS_ADMIN_PATH, EVENTS_EMAIL_PATH, eventsApi } from '../../../services/events-api';
 import { ArticleConfirmation, ArticleStatus, articleCard, dangerButton, primaryButton, secondaryButton } from '../Artigos/ArticleUi';
 import EventoForm from './EventoForm';
+import EventPromoCodes from './EventPromoCodes';
+import EventShare from './EventShare';
 import InscricoesEvento from './InscricoesEvento';
 import { eventsError, EventQueryStatus, formatEventDate, useEventsQuery } from './eventsUi';
 
@@ -155,9 +157,12 @@ function EventEditor({ initialEvent = null }) {
                   <ImagePlus size={16} aria-hidden="true" /> Editar capa
                 </button>
                 {event.publicUrl && (
-                  <a href={event.publicUrl} target="_blank" rel="noopener noreferrer" className={secondaryButton}>
-                    <ExternalLink size={16} aria-hidden="true" /> Abrir página pública
-                  </a>
+                  <>
+                    <a href={event.publicUrl} target="_blank" rel="noopener noreferrer" className={secondaryButton}>
+                      <ExternalLink size={16} aria-hidden="true" /> Abrir página pública
+                    </a>
+                    <EventShare event={event} />
+                  </>
                 )}
                 <Link to={EVENTS_ADMIN_PATH + '/' + event.id + '/check-in'} className={primaryButton}>
                   <QrCode size={18} aria-hidden="true" /> Recepção
@@ -172,7 +177,10 @@ function EventEditor({ initialEvent = null }) {
       {published ? (
         <PublishedEvent event={event} section={section} onSectionChange={setSection} action={action} onSave={save} />
       ) : (
-        <EventoForm event={event} {...action} onSubmit={save} />
+        <>
+          <EventoForm event={event} {...action} onSubmit={save} />
+          {event && <EventPromoCodes eventId={event.id} />}
+        </>
       )}
     </section>
   );
@@ -189,7 +197,10 @@ function PublishedEvent({ event, section, onSectionChange, action, onSave }) {
           aria-pressed={section === 'registrations'} onClick={() => onSectionChange('registrations')}>Inscrições</button>
       </nav>
       {section === 'details' ? (
-        <EventoForm event={event} {...action} donationLocked={Boolean(summary.data?.approved)} onSubmit={onSave} />
+        <>
+          <EventoForm event={event} {...action} donationLocked={Boolean(summary.data?.approved)} onSubmit={onSave} />
+          <EventPromoCodes eventId={event.id} />
+        </>
       ) : (
         <InscricoesEvento event={event} summary={summary} />
       )}

@@ -19,10 +19,9 @@ export default async function publicEventsRoutes(fastify: FastifyInstance, optio
   const microsoft = eventsMicrosoftMail(db);
   const clock = options.clock ?? (() => new Date());
   const readPublished = async (slug: string) => {
-    const { data, error } = await db.from('events').select('*').eq('slug', eventSlug(slug)).eq('status', 'published').maybeSingle();
-    if (error) throw new Error('Could not load public event');
-    if (!data) throw new EventError('event_not_found');
-    return data as EventRow;
+    const event = await eventsRpc<EventRow | null>(db, 'events_read_published', { p_slug: eventSlug(slug) });
+    if (!event) throw new EventError('event_not_found');
+    return event;
   };
   const authorizeProxy = (header: unknown) => {
     if (!proxyKey || !tokenKey) throw new EventError('unavailable');

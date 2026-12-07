@@ -119,6 +119,16 @@ try {
     assert.equal(psql("SELECT has_function_privilege('" + role + "', 'public.events_verify_with_promo(uuid,uuid,integer,timestamptz)', 'EXECUTE');"), "f");
   }
 
+  psql("INSERT INTO public.events (slug, title, promo_code_hash) VALUES ('link-publico-antigo', 'Evento legado', repeat('l', 43));");
+  psql(readFileSync(new URL("../migration_037_event_links_and_promotions.sql", import.meta.url), "utf8"));
+  psql(readFileSync(new URL("./events-sharing.integration.sql", import.meta.url), "utf8"));
+  for (const role of ["anon", "authenticated"]) {
+    assert.equal(psql("SELECT has_table_privilege('" + role + "', 'public.event_promo_codes', 'SELECT');"), "f");
+    assert.equal(psql("SELECT has_function_privilege('" + role + "', 'public.events_read_published(text)', 'EXECUTE');"), "f");
+    assert.equal(psql("SELECT has_function_privilege('" + role + "', 'public.events_revoke_promo_code(uuid,uuid,timestamptz)', 'EXECUTE');"), "f");
+  }
+
+
   await concurrent({
     name: "events_approval_race",
     first: "SELECT public.events_decide(" + event + ", " + firstCandidate + ", 'approve', " + actor + ", '2027-01-10T12:42:00Z');",

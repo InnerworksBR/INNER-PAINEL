@@ -31,6 +31,8 @@ export type EventDonation = { amount: string; unit: 'kg' | 'item' };
 const errors: Record<string, [number, string]> = {
   event_not_found: [404, 'Evento indisponível.'],
   slug_taken: [409, 'Este endereço já está em uso.'],
+  promo_code_taken: [409, 'Este código já foi cadastrado neste evento.'],
+  promo_code_not_found: [404, 'Código promocional indisponível.'],
   slug_locked: [409, 'O endereço fica fixo após a publicação.'],
   event_invalid: [422, 'Preencha os dados do evento e confira as datas.'],
   registration_closed: [409, 'As inscrições deste evento estão encerradas.'],
@@ -134,6 +136,14 @@ function promoCodeHash(value: unknown, key: string) {
   if (!/^[a-zA-Z0-9_-]{4,48}$/.test(code)) return null;
   if (!key) throw new EventError('unavailable');
   return eventDigest(key, 'event-promo:' + code.toUpperCase());
+}
+
+export function parseEventPromoCode(input: unknown, key: string) {
+  const data = eventObject(input);
+  const code = typeof data.code === 'string' ? data.code.trim() : '';
+  const hash = promoCodeHash(code, key);
+  if (!hash) throw new EventError('invalid_input', 'Use de 4 a 48 letras, números, hífens ou sublinhados no código promocional.');
+  return { hash, hint: '•••' + code.slice(-3).toUpperCase(), label: eventText(data.label, 80, 'nome de referência', false) };
 }
 
 export function parseEventDraft(input: unknown, key = '') {
