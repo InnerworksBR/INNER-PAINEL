@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowLeft, CalendarDays, ExternalLink, Mail, Plus, QrCode, Trash2 } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ExternalLink, ImagePlus, Mail, Plus, QrCode, Trash2 } from 'lucide-react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { EVENTS_ADMIN_PATH, EVENTS_EMAIL_PATH, eventsApi } from '../../../services/events-api';
 import { ArticleConfirmation, ArticleStatus, articleCard, dangerButton, primaryButton, secondaryButton } from '../Artigos/ArticleUi';
@@ -10,6 +10,12 @@ import { eventsError, EventQueryStatus, formatEventDate, useEventsQuery } from '
 export function EventsAdmin() {
   const list = useEventsQuery(eventsApi.list, undefined, 'Não foi possível carregar os eventos.');
   const { state } = useLocation();
+  const [eventDeleted, setEventDeleted] = useState(false);
+
+  function removeFromList(id) {
+    list.update(events => events.filter(event => event.id !== id));
+    setEventDeleted(true);
+  }
   return (
     <section className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -21,39 +27,99 @@ export function EventsAdmin() {
           <Link className={primaryButton} to={EVENTS_ADMIN_PATH + '/novo'}><Plus size={18} aria-hidden="true" /> Novo evento</Link>
         </div>
       </header>
-      {state?.eventDeleted && <p role="status" className="text-sm font-medium text-emerald-800">Evento excluído.</p>}
+      {(eventDeleted || state?.eventDeleted) && <p role="status" className="text-sm font-medium text-emerald-800">Evento excluído.</p>}
       <EventQueryStatus query={list} loading="Carregando eventos…" />
       {list.data?.length === 0 && <p className={articleCard + ' p-5 text-sm text-slate-600'}>Nenhum evento cadastrado.</p>}
       {list.data?.length > 0 && (
-        <ul className="grid gap-3 lg:grid-cols-2" aria-label="Eventos cadastrados">
-          {list.data.map(event => (
-            <li className={articleCard + ' flex min-w-0 flex-wrap items-start justify-between gap-3 p-4 sm:p-5'} key={event.id}>
-              <div className="min-w-0 space-y-1">
-                <h2 className="break-words text-lg font-semibold text-slate-900">
-                  <Link className="hover:text-blue-700 hover:underline" to={EVENTS_ADMIN_PATH + '/' + event.id}>{event.title}</Link>
-                </h2>
-                <p className="break-words text-sm text-slate-600">
-                  {event.startsAt ? formatEventDate(event.startsAt) : 'Data a definir'}{event.venueName && ' · ' + event.venueName}
-                </p>
-              </div>
-              <ArticleStatus status={event.status} />
-            </li>
-          ))}
-        </ul>
+        <div className={articleCard + ' overflow-x-auto'}>
+          <table className="w-full text-left text-sm">
+            <caption className="sr-only">Eventos cadastrados</caption>
+            <thead className="bg-slate-50 text-slate-700">
+              <tr>
+                <th scope="col" className="px-2 py-3 sm:px-4">Evento</th>
+                <th scope="col" className="px-2 py-3 sm:px-4">Situação</th>
+                <th scope="col" className="px-2 py-3 sm:px-4">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.data.map(event => {
+                const detailPath = EVENTS_ADMIN_PATH + '/' + event.id;
+                return (
+                  <tr className="border-t border-slate-200 align-top" key={event.id}>
+                    <th scope="row" className="w-full px-2 py-3 sm:px-4">
+                      <Link className="font-semibold text-slate-900 [overflow-wrap:anywhere] hover:text-blue-700 hover:underline" to={detailPath}>
+                        {event.title}
+                      </Link>
+                      <p className="mt-1 whitespace-normal font-normal text-slate-600 [overflow-wrap:anywhere]">
+                        {event.startsAt ? formatEventDate(event.startsAt) : 'Data a definir'}{event.venueName && ' · ' + event.venueName}
+                      </p>
+                    </th>
+                    <td className="px-2 py-3 sm:px-4"><ArticleStatus status={event.status} /></td>
+                    <td className="px-2 py-3 sm:px-4">
+                      <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+                        <Link className={secondaryButton + ' whitespace-nowrap'} to={detailPath + '?aba=configuracao'}
+                          aria-label={'Editar capa de ' + event.title}>
+                          <ImagePlus size={16} aria-hidden="true" /> Editar capa
+                        </Link>
+                        <EventDeleteAction event={event} onDeleted={removeFromList} compact />
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   );
 }
 
-function EventEditor({ initialEvent = null }) {
-  const [event, setEvent] = useState(initialEvent);
-  const [section, setSection] = useState(initialEvent?.status === 'published' ? 'registrations' : 'details');
-  const [action, setAction] = useState({ busy: false, error: '', notice: '' });
+function EventDeleteAction({ event, onDeleted, disabled, compact = false }) {
   const [deletion, setDeletion] = useState(null);
+
+  async function remove() {
+    if (deletion?.busy) return;
+    setDeletion({ busy: true, error: '' });
+    try {
+      await eventsApi.remove(event.id);
+      setDeletion(null);
+      onDeleted(event.id);
+    } catch (error) {
+      setDeletion({ busy: false, error: eventsError(error, 'Não foi possível excluir o evento.') });
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className={compact ? secondaryButton : dangerButton} disabled={disabled}
+        aria-label={compact ? 'Excluir ' + event.title : undefined} onClick={() => setDeletion({ busy: false, error: '' })}>
+        <Trash2 size={16} aria-hidden="true" /> {compact ? 'Excluir' : 'Excluir evento'}
+      </button>
+      {deletion && (
+        <ArticleConfirmation title="Excluir evento" label="Confirmar exclusão" danger {...deletion}
+          onConfirm={remove} onCancel={() => setDeletion(null)}>
+          <p><strong>{event.title}</strong> será excluído permanentemente.</p>
+          {event.status === 'published' && (
+            <p className="mt-2">A página pública sairá do ar, os ingressos ficarão indisponíveis e as inscrições e registros de entrada serão apagados.</p>
+          )}
+        </ArticleConfirmation>
+      )}
+    </>
+  );
+}
+
+function EventEditor({ initialEvent = null }) {
+  const { search } = useLocation();
+  const [event, setEvent] = useState(initialEvent);
+  const [section, setSection] = useState(() =>
+    initialEvent?.status === 'published' && new URLSearchParams(search).get('aba') !== 'configuracao' ? 'registrations' : 'details',
+  );
+  const [action, setAction] = useState({ busy: false, error: '', notice: '' });
   const navigate = useNavigate();
 
   async function save(payload, publish) {
-    if (action.busy || deletion) return;
+    if (action.busy) return;
     setAction({ busy: true, error: '', notice: '' });
     try {
       let saved = event ? await eventsApi.update(event.id, payload) : await eventsApi.create(payload);
@@ -66,17 +132,6 @@ function EventEditor({ initialEvent = null }) {
       }
     } catch (error) {
       setAction({ busy: false, error: eventsError(error, publish ? 'Não foi possível publicar o evento.' : 'Não foi possível salvar o evento.'), notice: '' });
-    }
-  }
-
-  async function remove() {
-    if (!event || !deletion || deletion.busy) return;
-    setDeletion({ busy: true, error: '' });
-    try {
-      await eventsApi.remove(event.id);
-      navigate(EVENTS_ADMIN_PATH, { replace: true, state: { eventDeleted: true } });
-    } catch (error) {
-      setDeletion({ busy: false, error: eventsError(error, 'Não foi possível excluir o evento.') });
     }
   }
 
@@ -95,6 +150,9 @@ function EventEditor({ initialEvent = null }) {
           <div className="flex flex-wrap gap-2">
             {published && (
               <>
+                <button type="button" className={secondaryButton} disabled={action.busy} onClick={() => setSection('details')}>
+                  <ImagePlus size={16} aria-hidden="true" /> Editar capa
+                </button>
                 {event.publicUrl && (
                   <a href={event.publicUrl} target="_blank" rel="noopener noreferrer" className={secondaryButton}>
                     <ExternalLink size={16} aria-hidden="true" /> Abrir página pública
@@ -105,9 +163,8 @@ function EventEditor({ initialEvent = null }) {
                 </Link>
               </>
             )}
-            <button type="button" className={dangerButton} disabled={action.busy} onClick={() => setDeletion({ busy: false, error: '' })}>
-              <Trash2 size={16} aria-hidden="true" /> Excluir evento
-            </button>
+            <EventDeleteAction event={event} disabled={action.busy}
+              onDeleted={() => navigate(EVENTS_ADMIN_PATH, { replace: true, state: { eventDeleted: true } })} />
           </div>
         )}
       </header>
@@ -115,15 +172,6 @@ function EventEditor({ initialEvent = null }) {
         <PublishedEvent event={event} section={section} onSectionChange={setSection} action={action} onSave={save} />
       ) : (
         <EventoForm event={event} {...action} onSubmit={save} />
-      )}
-      {deletion && (
-        <ArticleConfirmation title="Excluir evento" label="Confirmar exclusão" danger {...deletion}
-          onConfirm={remove} onCancel={() => setDeletion(null)}>
-          <p><strong>{event.title}</strong> será excluído permanentemente.</p>
-          {published && (
-            <p className="mt-2">A página pública sairá do ar, os ingressos ficarão indisponíveis e as inscrições e registros de entrada serão apagados.</p>
-          )}
-        </ArticleConfirmation>
       )}
     </section>
   );

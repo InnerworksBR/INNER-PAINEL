@@ -116,7 +116,7 @@ function RegistrationsTable({ items, busy, onDecide, onResend }) {
       <table className="w-full min-w-[790px] text-left text-sm">
         <caption className="sr-only">Inscrições do evento</caption>
         <thead className="bg-slate-50 text-slate-700">
-          <tr>{['Participante', 'Empresa e cargo', 'Origem', 'Situação', 'E-mails', 'Ações'].map(label => (
+          <tr>{['Participante', 'Empresa e cargo', 'Origem', 'Situação', 'E-mails', 'Ações da inscrição'].map(label => (
             <th scope="col" className="px-3 py-2" key={label}>{label}</th>
           ))}</tr>
         </thead>
@@ -124,6 +124,7 @@ function RegistrationsTable({ items, busy, onDecide, onResend }) {
           {items.map(item => {
             const deliveries = item.emailDeliveries ?? [];
             const lastTicket = deliveries.find(({ kind }) => kind === 'confirmation');
+            const canDecide = item.status === 'pending_review';
             const canResend = item.status === 'approved' && ['failed', 'uncertain'].includes(lastTicket?.status);
             return (
               <tr className="border-t border-slate-200 align-top" key={item.id}>
@@ -158,7 +159,7 @@ function RegistrationsTable({ items, busy, onDecide, onResend }) {
                   ) : '—'}
                 </td>
                 <td className="min-w-32 px-3 py-3">
-                  {item.status === 'pending_review' && (
+                  {canDecide && (
                     <div className="flex flex-wrap gap-2">
                       <button className={primaryButton} type="button" disabled={busy} onClick={() => onDecide(item, 'approve')}>Aprovar</button>
                       <button className={secondaryButton} type="button" disabled={busy} onClick={() => onDecide(item, 'reject')}>Recusar</button>
@@ -166,6 +167,12 @@ function RegistrationsTable({ items, busy, onDecide, onResend }) {
                   )}
                   {canResend && (
                     <button type="button" className={secondaryButton} disabled={busy} onClick={() => onResend(item)}>Reenviar ingresso</button>
+                  )}
+                  {!canDecide && !canResend && (
+                    <>
+                      <span className="sr-only">Nenhuma ação disponível</span>
+                      <span aria-hidden="true" className="text-slate-600">—</span>
+                    </>
                   )}
                 </td>
               </tr>

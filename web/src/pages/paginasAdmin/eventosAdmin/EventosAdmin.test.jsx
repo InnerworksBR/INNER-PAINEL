@@ -75,6 +75,43 @@ describe('Eventos no painel', () => {
     expect(screen.getByDisplayValue('2027-01-17T14:00')).toBeInTheDocument();
   });
 
+  it('abre a configuração de capa pelas ações na lista de eventos publicados', async () => {
+    setupGet({ record: published });
+    open('/admin/eventos');
+    const table = await screen.findByRole('table', { name: 'Eventos cadastrados' });
+    expect(within(table).getByRole('columnheader', { name: 'Ações' })).toBeInTheDocument();
+    const row = within(table).getByRole('row', { name: /Encontro Inner/ });
+    fireEvent.click(within(row).getByRole('link', { name: 'Editar capa de Encontro Inner' }));
+    expect(await screen.findByLabelText('Enviar foto de capa')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Configuração', pressed: true })).toBeInTheDocument();
+  });
+
+  it('remove somente o evento selecionado pela coluna de ações após confirmar', async () => {
+    const another = { ...published, id: 'summer', title: 'Segundo evento' };
+    setupGet({ record: published });
+    api.get.mockResolvedValueOnce({ data: { events: [published, another] } });
+    api.delete.mockResolvedValue({ status: 204 });
+    open('/admin/eventos');
+    const remove = await screen.findByRole('button', { name: 'Excluir Encontro Inner' });
+    fireEvent.click(remove);
+    const dialog = screen.getByRole('dialog', { name: 'Excluir evento' });
+    expect(dialog).toHaveTextContent('Encontro Inner');
+    expect(api.delete).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar exclusão' }));
+    expect(await screen.findByText('Evento excluído.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Encontro Inner', exact: true })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Segundo evento', exact: true })).toBeInTheDocument();
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(eventPath);
+  });
+
+  it('abre a edição de capa a partir da aba de inscrições', async () => {
+    setupGet({ record: published });
+    open('/admin/eventos/spring');
+    await screen.findByRole('columnheader', { name: 'Ações da inscrição' });
+    fireEvent.click(screen.getByRole('button', { name: 'Editar capa' }));
+    expect(await screen.findByLabelText('Enviar foto de capa')).toBeEnabled();
+  });
+
   it('exclui o evento publicado após confirmar e volta à lista atualizada', async () => {
     setupGet({ record: published });
     api.delete.mockResolvedValue({ status: 204 });
@@ -199,6 +236,7 @@ describe('Eventos no painel', () => {
     const ana = await screen.findByRole('row', { name: /Ana Torres/ });
     const carla = screen.getByRole('row', { name: /Carla Ribeiro/ });
     expect(within(carla).queryByRole('button', { name: 'Aprovar' })).not.toBeInTheDocument();
+    expect(within(carla).getByText('Nenhuma ação disponível')).toBeInTheDocument();
     fireEvent.click(within(ana).getByRole('button', { name: 'Aprovar' }));
     expect(await within(ana).findByText('Aprovada')).toBeInTheDocument();
     const joao = screen.getByRole('row', { name: /João Silva/ });
