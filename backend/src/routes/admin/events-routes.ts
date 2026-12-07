@@ -33,6 +33,11 @@ export default async function adminEventsRoutes(fastify: FastifyInstance, option
     if (!data) throw new EventError('event_not_found');
     return data as EventRow;
   };
+  const saveEvent = (id: string | null, input: unknown) => {
+    const data = parseEventDraft(input, tokenKey);
+    const operation = Object.hasOwn(data, 'promo_code_hash') ? 'events_save_with_promo' : 'events_save';
+    return eventsRpc<EventRow>(db, operation, { p_id: id, p_data: data, p_now: now() });
+  };
   const audit = (request: FastifyRequest, id: string, action: string, summary: string, metadata?: Record<string, unknown>) =>
     writeAdminAuditLog(db, request, { action, entityType: 'event', entityId: id, summary, metadata });
   fastify.addHook('onRequest', async (_request, reply) => { reply.header('Cache-Control', 'private, no-store'); });
@@ -69,7 +74,7 @@ export default async function adminEventsRoutes(fastify: FastifyInstance, option
     return { events: ((data ?? []) as EventRow[]).map(row => adminEvent(row, site)) };
   });
   fastify.post('/', { bodyLimit: 32_768 }, async (request, reply) => {
-    const row = await eventsRpc<EventRow>(db, 'events_save', { p_id: null, p_data: parseEventDraft(request.body), p_now: now() });
+    const row = await saveEvent(null, request.body);
     return reply.code(201).send(adminEvent(row, site));
   });
   fastify.post('/cover', async (request, reply) => {
@@ -91,7 +96,7 @@ export default async function adminEventsRoutes(fastify: FastifyInstance, option
   });
   fastify.get<EventParams>('/:id', async request => adminEvent(await readEvent(request.params.id), site));
   fastify.patch<EventParams>('/:id', { bodyLimit: 32_768 }, async request => {
-    const row = await eventsRpc<EventRow>(db, 'events_save', { p_id: eventUuid(request.params.id), p_data: parseEventDraft(request.body), p_now: now() });
+    const row = await saveEvent(eventUuid(request.params.id), request.body);
     return adminEvent(row, site);
   });
   fastify.delete<EventParams>('/:id', async (request, reply) => {

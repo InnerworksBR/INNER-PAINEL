@@ -130,6 +130,7 @@ function EventEditor({ initialEvent = null }) {
       if (!initialEvent) {
         navigate(EVENTS_ADMIN_PATH + '/' + saved.id, { replace: true });
       }
+      return true;
     } catch (error) {
       setAction({ busy: false, error: eventsError(error, publish ? 'Não foi possível publicar o evento.' : 'Não foi possível salvar o evento.'), notice: '' });
     }

@@ -88,6 +88,8 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
   const [form, setForm] = useState(() => asForm(event));
   const [slugEdited, setSlugEdited] = useState(Boolean(event));
   const [invalid, setInvalid] = useState('');
+  const [promoCode, setPromoCode] = useState('');
+  const [removePromoCode, setRemovePromoCode] = useState(false);
   const [previewCover, setPreviewCover] = useState(event?.coverUrl);
   const [coverError, setCoverError] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -122,7 +124,7 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
     }
   }
 
-  function submit(submission) {
+  async function submit(submission) {
     submission.preventDefault();
     if (busy || uploading) return;
     const publish = submission.nativeEvent.submitter?.value === 'publish';
@@ -131,12 +133,23 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
     let payload;
     try {
       payload = toPayload(form, complete);
+      const code = promoCode.trim();
+      if (removePromoCode) payload.promoCode = null;
+      else if (code) {
+        if (!/^[a-zA-Z0-9_-]{4,48}$/.test(code)) {
+          throw new Error('Use de 4 a 48 letras, números, hífens ou sublinhados no código promocional.');
+        }
+        payload.promoCode = code;
+      }
     } catch (exception) {
       setInvalid(exception.message);
       return;
     }
     setInvalid('');
-    onSubmit(payload, publish);
+    if (await onSubmit(payload, publish)) {
+      setPromoCode('');
+      setRemovePromoCode(false);
+    }
   }
 
   return (
@@ -175,6 +188,25 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
           <Field label="Público do evento"><input {...field('suitableAudience')} maxLength={800} /></Field>
           <Field label="Local"><input {...field('venueName')} maxLength={180} /></Field>
           <Field label="Endereço"><input {...field('venueAddress')} maxLength={400} /></Field>
+        </div>
+
+        <div className="space-y-2">
+          <Field label="Código promocional">
+            <input className={fieldClass} value={promoCode} maxLength={48} autoComplete="off" spellCheck={false}
+              disabled={removePromoCode} aria-describedby={statusId + '-promo'}
+              placeholder={event?.promoCodeConfigured ? 'Digite um novo código para substituir o atual' : undefined}
+              onChange={input => setPromoCode(input.target.value)} />
+          </Field>
+          <p id={statusId + '-promo'} className="text-sm text-slate-600">
+            Aprova a inscrição após a confirmação do e-mail, se houver vaga. Use de 4 a 48 letras, números, hífens ou sublinhados.
+          </p>
+          {event?.promoCodeConfigured && (
+            <label className="flex items-center gap-2 text-sm font-semibold text-slate-800">
+              <input type="checkbox" className="size-4 accent-blue-700" checked={removePromoCode}
+                onChange={input => setRemovePromoCode(input.target.checked)} />
+              Remover código ativo
+            </label>
+          )}
         </div>
 
         <fieldset className="grid gap-4 sm:grid-cols-2" aria-describedby={statusId + '-timezone'}>

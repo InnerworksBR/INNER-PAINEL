@@ -43,6 +43,7 @@ function registrationView(row: RegistrationRow, eventDate: string | null) {
     id: row.id, fullName: row.full_name, email: row.email, phone: row.phone, company: row.company, jobTitle: row.job_title,
     marketingOptIn: row.marketing_opt_in, source: row.source, medium: row.medium, campaign: row.campaign,
     status: row.status, createdAt: row.created_at, verifiedAt: row.verified_at, decidedAt: row.decided_at,
+    approvedAutomatically: row.approved_automatically === true,
     checkedInAt: arrival?.checked_in_at ?? null, donationReceived: arrival?.donation_received ?? false,
     emailDeliveries: [...deliveries.values()].map(delivery => ({ kind: delivery.kind, status: delivery.status, sentAt: delivery.sent_at })),
   };
@@ -58,7 +59,7 @@ function registrationQuery(db: SupabaseClient, id: string, filters: Filters, wit
   const checks = 'event_check_ins(checked_in_at,donation_received)';
   const deliveries = 'event_email_deliveries(kind,status,sent_at,generation,reminder_for_date)';
   let query = db.from('event_registrations')
-    .select('id,event_id,full_name,email,phone,company,job_title,marketing_opt_in,source,medium,campaign,status,created_at,verified_at,decided_at,' +
+    .select('id,event_id,full_name,email,phone,company,job_title,marketing_opt_in,source,medium,campaign,status,created_at,verified_at,decided_at,approved_automatically,' +
       checks + (withDeliveries ? ',' + deliveries : ''), count ? { count } : undefined)
     .eq('event_id', id).order('created_at', { ascending: false }).order('id');
   if (filters.status) query = query.eq('status', filters.status);

@@ -114,6 +114,11 @@ try {
     assert.equal(psql("SELECT has_function_privilege('" + role + "', 'public.events_delete(uuid)', 'EXECUTE');"), "f");
   }
 
+  psql(readFileSync(new URL("../migration_036_event_promotional_codes.sql", import.meta.url), "utf8"));
+  for (const role of ["anon", "authenticated"]) {
+    assert.equal(psql("SELECT has_function_privilege('" + role + "', 'public.events_verify_with_promo(uuid,uuid,integer,timestamptz)', 'EXECUTE');"), "f");
+  }
+
   await concurrent({
     name: "events_approval_race",
     first: "SELECT public.events_decide(" + event + ", " + firstCandidate + ", 'approve', " + actor + ", '2027-01-10T12:42:00Z');",
@@ -163,7 +168,30 @@ try {
     assert.equal(psql("SELECT count(*) FROM public." + table + " WHERE event_id = '" + deletedEvent + "';"), "0");
   }
 
-  console.log("Events PostgreSQL integration passed, including approval, check-in, delivery races and deletion.");
+  psql(readFileSync(new URL("./events-promo.integration.sql", import.meta.url), "utf8"));
+
+  psql(`INSERT INTO public.events (slug, title, status, published_at, starts_at, ends_at, registration_deadline,
+      capacity, promo_code_hash)
+    VALUES ('promo-concorrente', 'Evento com uma vaga', 'published', '2027-02-01T12:00:00Z',
+      '2027-02-02T14:00:00Z', '2027-02-02T16:00:00Z', '2027-02-02T13:00:00Z', 1, repeat('a', 43));
+    SET ROLE service_role;
+    SELECT public.events_submit_with_promo('promo-concorrente',
+      jsonb_build_object('email', email, 'full_name', 'Teste', 'phone', '11999999999', 'company', 'Empresa',
+        'job_title', 'Cargo', 'marketing_opt_in', false, 'marketing_consent_version', 'events-v1',
+        'promo_code_hash', repeat('a', 43)), email, '2027-02-01T12:00:00Z')
+    FROM (VALUES ('vip1@empresa.test'), ('vip2@empresa.test')) AS participants(email);`);
+  const promoEvent = "(SELECT id FROM public.events WHERE slug = 'promo-concorrente')";
+  const verifyPromotion = email => "SELECT public.events_verify_with_promo(" + promoEvent +
+    ", (SELECT id FROM public.event_registrations WHERE email = '" + email + "'), 1, '2027-02-01T12:05:00Z');";
+  await concurrent({
+    name: "events_promo_race",
+    first: verifyPromotion("vip1@empresa.test"),
+    second: verifyPromotion("vip2@empresa.test"),
+    expected: "f",
+  });
+  assert.equal(psql("SELECT count(*) FROM public.event_registrations WHERE event_id = " + promoEvent + " AND approved_automatically;"), "1");
+  assert.equal(psql("SELECT count(*) FROM public.event_registrations WHERE event_id = " + promoEvent + " AND status = 'pending_review';"), "1");
+  console.log("Events PostgreSQL integration passed, including approval, check-in, delivery races, deletion and promotional codes.");
 } finally {
   for (const process of processes) {
     process.stdin.destroy();

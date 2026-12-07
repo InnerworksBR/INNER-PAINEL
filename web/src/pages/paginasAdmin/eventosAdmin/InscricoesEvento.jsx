@@ -142,7 +142,7 @@ function RegistrationsTable({ items, busy, onDecide, onResend }) {
                   {(item.medium || item.campaign) && <p className="text-xs text-slate-600">{[item.medium, item.campaign].filter(Boolean).join(' · ')}</p>}
                 </td>
                 <td className="min-w-36 space-y-1 px-3 py-3">
-                  <span className={'inline-flex rounded-full px-2 py-1 text-xs font-semibold ' + statusColors[item.status]}>{statusLabels[item.status]}</span>
+                  <span className={'inline-flex rounded-full px-2 py-1 text-xs font-semibold ' + statusColors[item.status]}>{item.approvedAutomatically ? 'Aprovada via código' : statusLabels[item.status]}</span>
                   <p className="text-xs text-slate-600">Recebida em {formatEventDate(item.createdAt)}</p>
                   {item.verifiedAt && <p className="text-xs text-slate-600">E-mail verificado</p>}
                   {item.checkedInAt && <p className="text-xs font-semibold text-emerald-800">Presença em {formatEventDate(item.checkedInAt)}</p>}

@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import { eventDigest } from './events-tokens';
 
 export const eventTimezone = 'America/Sao_Paulo';
 const eventCalendar = new Intl.DateTimeFormat('en-CA', { timeZone: eventTimezone, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -16,14 +17,14 @@ export type EventRow = {
   starts_at: string | null; ends_at: string | null; venue_name: string | null; venue_address: string | null;
   program: ProgramItem[]; suitable_audience: string | null; capacity: number | null;
   registration_deadline: string | null; donation_amount: string | number | null; donation_unit: 'kg' | 'item' | null;
-  status: 'draft' | 'published'; published_at: string | null;
+  status: 'draft' | 'published'; published_at: string | null; promo_code_hash?: string | null;
 };
 export type EventRegistrationRow = {
   id: string; event_id: string; full_name: string; email: string; phone: string; company: string; job_title: string;
   marketing_opt_in: boolean; source: string | null; medium: string | null; campaign: string | null;
   status: 'pending_email' | 'pending_review' | 'approved' | 'rejected'; created_at: string;
   verified_at: string | null; decided_at: string | null; ticket_id: string | null;
-  verification_generation: number; verification_expires_at: string | null;
+  verification_generation: number; verification_expires_at: string | null; approved_automatically?: boolean;
 };
 export type EventDonation = { amount: string; unit: 'kg' | 'item' };
 
@@ -128,8 +129,19 @@ export function formatEventDonation(donation: EventDonation) {
   return new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 }).format(number) + ' ' + unit;
 }
 
-export function parseEventDraft(input: unknown) {
+function promoCodeHash(value: unknown, key: string) {
+  const code = typeof value === 'string' ? value.trim() : '';
+  if (!/^[a-zA-Z0-9_-]{4,48}$/.test(code)) return null;
+  if (!key) throw new EventError('unavailable');
+  return eventDigest(key, 'event-promo:' + code.toUpperCase());
+}
+
+export function parseEventDraft(input: unknown, key = '') {
   const data = eventObject(input);
+  const codeHash = promoCodeHash(data.promoCode, key);
+  if (data.promoCode != null && !codeHash) {
+    throw new EventError('invalid_input', 'Use de 4 a 48 letras, números, hífens ou sublinhados no código promocional.');
+  }
   const capacity = data.capacity === '' || data.capacity == null ? null : data.capacity;
   if (capacity !== null && (typeof capacity !== 'number' || !Number.isInteger(capacity) || capacity < 1 || capacity > 100000)) {
     throw new EventError('invalid_input', 'Informe uma capacidade válida.');
@@ -168,6 +180,7 @@ export function parseEventDraft(input: unknown) {
     registration_deadline: eventDate(data.registrationDeadline),
     donation_amount: amount,
     donation_unit: donation?.unit ?? null,
+    ...(data.promoCode !== undefined && { promo_code_hash: codeHash }),
   };
 }
 
@@ -179,7 +192,7 @@ const nonCorporate = new Set([
   'tutanota.com', 'tuta.com', 'zohomail.com', 'zipmail.com.br', 'globo.com', 'r7.com', 'yandex.com', '163.com', 'qq.com',
 ]);
 
-export function parseEventRegistration(input: unknown) {
+export function parseEventRegistration(input: unknown, key = '') {
   const data = eventObject(input);
   const email = eventText(data.email, 254, 'e-mail')?.toLowerCase() ?? '';
   const domain = email.split('@')[1] ?? '';
@@ -196,6 +209,7 @@ export function parseEventRegistration(input: unknown) {
   }
   if (typeof data.marketingOptIn !== 'boolean') throw new EventError('invalid_input', 'Confira a preferência de contato.');
   const attribution = data.attribution == null ? {} : eventObject(data.attribution);
+  const codeHash = promoCodeHash(data.promoCode, key);
   return {
     full_name: eventText(data.fullName, 160, 'nome'),
     email,
@@ -207,6 +221,7 @@ export function parseEventRegistration(input: unknown) {
     source: eventText(attribution.source, 100, 'origem', false),
     medium: eventText(attribution.medium, 100, 'meio', false),
     campaign: eventText(attribution.campaign, 100, 'campanha', false),
+    ...(codeHash && { promo_code_hash: codeHash }),
   };
 }
 
@@ -227,7 +242,7 @@ export function publicEvent(row: EventRow, approved: number, now: string) {
 export function adminEvent(row: EventRow, siteOrigin: string | null) {
   return {
     ...eventDetails(row), id: row.id, registrationDeadline: row.registration_deadline, capacity: row.capacity,
-    status: row.status, publishedAt: row.published_at,
+    status: row.status, publishedAt: row.published_at, promoCodeConfigured: Boolean(row.promo_code_hash),
     publicUrl: row.status === 'published' && siteOrigin ? siteOrigin + '/eventos/' + row.slug : null,
   };
 }

@@ -13,7 +13,7 @@ export function buildEventEmail(kind: EventEmailKind, event: EventRow, name: str
   const subject = kind === 'verification' ? 'Verifique seu e-mail — ' + title
     : kind === 'confirmation' ? 'Seu ingresso — ' + title : 'Lembrete do evento — ' + title;
   const intro = kind === 'verification'
-    ? 'Confirme seu e-mail corporativo para que a equipe possa analisar sua solicitação de inscrição.'
+    ? 'Confirme seu e-mail corporativo para continuar com sua inscrição.'
     : kind === 'confirmation' ? 'Sua inscrição foi aprovada. Apresente o QR Code do ingresso na entrada.'
       : 'O evento acontece amanhã. Confira a programação e tenha o ingresso à mão na chegada.';
   const action = kind === 'verification' ? 'Verificar e-mail corporativo' : 'Abrir meu ingresso';

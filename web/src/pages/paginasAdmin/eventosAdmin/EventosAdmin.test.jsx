@@ -205,6 +205,29 @@ describe('Eventos no painel', () => {
     expect(api.post).toHaveBeenCalledWith(eventPath + '/publish');
   });
 
+  it('configura um código promocional e remove o código pelo editor do evento', async () => {
+    setupGet();
+    api.patch.mockResolvedValueOnce({ data: { ...event, promoCodeConfigured: true } })
+      .mockResolvedValueOnce({ data: { ...event, promoCodeConfigured: false } });
+    open('/admin/eventos/spring');
+    const code = await screen.findByLabelText('Código promocional');
+    fireEvent.change(code, { target: { value: 'VIP-2026' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
+    const remove = await screen.findByLabelText('Remover código ativo');
+    expect(code).toHaveValue('');
+    expect(api.patch).toHaveBeenLastCalledWith(eventPath, expect.objectContaining({ promoCode: 'VIP-2026' }));
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
+    await waitFor(() => expect(screen.queryByLabelText('Remover código ativo')).not.toBeInTheDocument());
+    expect(api.patch).toHaveBeenLastCalledWith(eventPath, expect.objectContaining({ promoCode: null }));
+  });
+
+  it('identifica inscrições aprovadas por código na lista administrativa', async () => {
+    setupGet({ record: published, registrations: [{ ...applicant, status: 'approved', approvedAutomatically: true }] });
+    open('/admin/eventos/spring');
+    expect(await screen.findByText('Aprovada via código')).toBeInTheDocument();
+  });
+
   it('salva um rascunho com título e identificador, sem converter ausência de capacidade em zero', async () => {
     const draft = {
       ...event, slug: 'pme-em-foco', title: 'PME em foco', startsAt: null, endsAt: null,

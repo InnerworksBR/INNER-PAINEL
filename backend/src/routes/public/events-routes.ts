@@ -53,9 +53,10 @@ export default async function publicEventsRoutes(fastify: FastifyInstance, optio
     if (!mailReady) throw new EventError('unavailable');
     const visitor = request.headers['x-events-client-ip'];
     const ip = typeof visitor === 'string' && isIP(visitor) ? visitor : 'shared-site-proxy';
-    await eventsRpc(db, 'events_submit', {
+    const data = parseEventRegistration(request.body, tokenKey);
+    await eventsRpc(db, data.promo_code_hash ? 'events_submit_with_promo' : 'events_submit', {
       p_slug: eventSlug(request.params.slug),
-      p_data: parseEventRegistration(request.body),
+      p_data: data,
       p_ip_key: eventDigest(proxyKey, 'registration:' + ip),
       p_now: clock().toISOString(),
     });
@@ -68,10 +69,10 @@ export default async function publicEventsRoutes(fastify: FastifyInstance, optio
     if (!token) throw new EventError('verification_invalid');
     const event = await readPublished(request.params.slug);
     if (event.id !== token.eventId) throw new EventError('verification_invalid');
-    await eventsRpc(db, 'events_verify', {
+    const approvedAutomatically = await eventsRpc<boolean>(db, 'events_verify_with_promo', {
       p_event_id: event.id, p_registration_id: token.subjectId, p_generation: token.generation, p_now: now.toISOString(),
     });
-    return { verified: true };
+    return { verified: true, ...(approvedAutomatically && { approvedAutomatically: true }) };
   });
   fastify.post<Params>('/:slug/ticket', { bodyLimit: 1024 }, async request => {
     authorizeProxy(request.headers['x-events-proxy-key']);

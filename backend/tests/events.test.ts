@@ -22,7 +22,7 @@ const event = {
   donation_amount: 2, donation_unit: 'kg', status: 'published', published_at: '2099-11-01T12:00:00Z',
 };
 
-function fixture(status = 'published') {
+function fixture(status = 'published', approvedAutomatically = false) {
   const app = Fastify();
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const current = { ...event, status };
@@ -65,6 +65,11 @@ function fixture(status = 'published') {
     },
     async rpc(name: string, args: Record<string, unknown>) {
       calls.push({ name, args });
+      if (name === 'events_save_with_promo') {
+        const draft = args.p_data as Record<string, unknown>;
+        return { data: { ...current, ...draft }, error: null };
+      }
+      if (name === 'events_verify_with_promo') return { data: approvedAutomatically, error: null };
       if (name === 'events_delete') {
         const removed = !deleted && args.p_event_id === eventId;
         if (removed) deleted = true;
@@ -175,6 +180,48 @@ test('registration validates corporate domain and sends normalized fields to the
   } finally {
     await app.close();
   }
+});
+
+test('event configuration and registration use the same promotion digest without exposing the code', async t => {
+  const { app, calls } = fixture();
+  t.after(() => app.close());
+  const request = { method: 'PATCH' as const, url: '/api/admin/events/' + eventId,
+    headers: { 'x-fixture-role': 'admin' },
+    payload: { title: event.title, slug: event.slug, promoCode: 'VIP-2026' } };
+  const saved = await app.inject(request);
+  assert.equal(saved.statusCode, 200);
+  assert.equal(saved.json().promoCodeConfigured, true);
+  assert.doesNotMatch(saved.payload, /VIP-2026|promo_code_hash/);
+  const savedData = calls.at(-1)?.args.p_data as Record<string, unknown>;
+  assert.match(String(savedData.promo_code_hash), /^[a-zA-Z0-9_-]{43}$/);
+
+  const received = await app.inject({
+    method: 'POST', url: '/api/public/events/encontro-inner/registrations',
+    headers: { 'x-events-proxy-key': proxyKey },
+    payload: { fullName: 'Patricia Teste', email: 'patricia@teste.example', phone: '11999999999',
+      company: 'Teste', jobTitle: 'Gestora', marketingOptIn: false, promoCode: '  vip-2026  ' },
+  });
+  assert.equal(received.statusCode, 202);
+  assert.deepEqual(received.json(), { accepted: true });
+  assert.equal(calls.at(-1)?.name, 'events_submit_with_promo');
+  const submitted = calls.at(-1)?.args.p_data as Record<string, unknown>;
+  assert.equal(submitted.promo_code_hash, savedData.promo_code_hash);
+  assert.equal(submitted.promoCode, undefined);
+
+  const removed = await app.inject({ ...request, payload: { ...request.payload, promoCode: null } });
+  assert.equal(removed.statusCode, 200);
+  assert.equal(removed.json().promoCodeConfigured, false);
+  assert.equal((calls.at(-1)?.args.p_data as Record<string, unknown>).promo_code_hash, null);
+});
+
+test('verification reports when a valid promotion approved the registration', async t => {
+  const { app } = fixture('published', true);
+  t.after(() => app.close());
+  const token = createEventToken(tokenKey, 'verify', eventId, personId, 1, new Date('2099-12-05T12:00:00Z'));
+  const response = await app.inject({ method: 'POST', url: '/api/public/events/encontro-inner/verify-email',
+    headers: { 'x-events-proxy-key': proxyKey }, payload: { token } });
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.json(), { verified: true, approvedAutomatically: true });
 });
 
 test('approval is restricted to admins and identifies the reviewing operator', async () => {
