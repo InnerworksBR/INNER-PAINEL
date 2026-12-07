@@ -85,7 +85,11 @@ function readText(value: unknown, limit: number, field: string): string {
 }
 
 function readImage({ mediaId, alt }: Record<string, unknown>): ArticleImage {
-  return { mediaId: readUuid(mediaId), alt: readText(alt, 240, 'na descrição da imagem') };
+  return { mediaId: readUuid(mediaId), alt: readArticleAlt(alt) };
+}
+
+export function readArticleAlt(value: unknown): string {
+  return readText(value, 240, 'na descrição da imagem');
 }
 
 function readBlock(value: unknown): ArticleBlock {

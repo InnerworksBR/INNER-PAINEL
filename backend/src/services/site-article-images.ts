@@ -1,4 +1,6 @@
-import type { FastifyRequest } from 'fastify';
+import { randomUUID } from 'node:crypto';
+import type { FastifyBaseLogger, FastifyRequest } from 'fastify';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import sharp from 'sharp';
 import { ArticleRequestError } from './site-article-content';
 
@@ -9,6 +11,8 @@ const JPEG_HEADER = Buffer.from([0xff, 0xd8, 0xff]);
 const PNG_HEADER = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const SINGLE_FILE_ERROR = 'Envie apenas uma imagem no campo file.';
 const INVALID_IMAGE = 'Envie uma imagem JPEG, PNG ou WebP válida de até 25 megapixels.';
+export const ARTICLE_IMAGE_BUCKET = 'site-articles';
+export const ARTICLE_IMAGE_MAX_BYTES = MAX_FILE_BYTES;
 
 export async function readArticleImage(request: FastifyRequest) {
   let input: Buffer | undefined;
@@ -28,7 +32,11 @@ export async function readArticleImage(request: FastifyRequest) {
     throw new ArticleRequestError(SINGLE_FILE_ERROR);
   }
   if (!input) throw new ArticleRequestError(SINGLE_FILE_ERROR);
+  return normalizeArticleImage(input);
+}
 
+export async function normalizeArticleImage(input: Buffer) {
+  if (input.length > MAX_FILE_BYTES) throw new ArticleRequestError('Envie uma imagem de até 8 MB.', 413);
   // Select the supported formats before invoking native decoders.
   if (!hasImageHeader(input)) throw new ArticleRequestError(INVALID_IMAGE);
   try {
@@ -45,6 +53,46 @@ export async function readArticleImage(request: FastifyRequest) {
     throw new ArticleRequestError(INVALID_IMAGE);
   }
   throw new ArticleRequestError(INVALID_IMAGE);
+}
+
+export async function storeArticleImage(
+  db: SupabaseClient,
+  actorId: string,
+  articleId: string,
+  { data, info: { width, height } }: Awaited<ReturnType<typeof normalizeArticleImage>>,
+  log: FastifyBaseLogger,
+) {
+  const mediaId = randomUUID();
+  const key = mediaId + '.webp';
+  const storage = db.storage.from(ARTICLE_IMAGE_BUCKET);
+  const uploaded = await storage.upload(key, data, {
+    upsert: false,
+    contentType: 'image/webp',
+    cacheControl: '0',
+    headers: { 'cache-control': 'private, no-store' },
+  });
+  if (uploaded.error) throw uploaded.error;
+
+  const { error } = await db.rpc('site_article_add_media', {
+    p_actor_id: actorId,
+    p_article_id: articleId,
+    p_media_id: mediaId,
+    p_width: width,
+    p_height: height,
+  });
+  if (error) {
+    // These SQL errors confirm that the registration transaction rolled back.
+    if (error.code === '42501' || error.code === 'P0002' || error.code === 'PT422') {
+      try {
+        const cleanup = await storage.remove([key]);
+        if (cleanup.error) throw cleanup.error;
+      } catch {
+        log.warn({ mediaId }, 'Falha ao remover imagem sem registro editorial');
+      }
+    }
+    throw error;
+  }
+  return { mediaId, width, height };
 }
 
 function hasImageHeader(input: Buffer): boolean {
