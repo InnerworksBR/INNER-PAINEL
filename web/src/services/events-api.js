@@ -18,6 +18,12 @@ export const eventsApi = {
   create: event => api.post(eventPath(), event).then(response => response.data),
   update: (eventId, event) => api.patch(eventPath(eventId), event).then(response => response.data),
   remove: eventId => api.delete(eventPath(eventId)),
+  shareQr: (id, { signal } = {}) =>
+    api.get(eventPath(id) + '/share-qr', { signal, responseType: 'blob' }).then(response => response.data),
+  promoCodes: (id, { signal } = {}) =>
+    api.get(eventPath(id) + '/promo-codes', { signal }).then(response => response.data.promoCodes),
+  createPromoCode: (id, code) => api.post(eventPath(id) + '/promo-codes', code).then(response => response.data),
+  revokePromoCode: (id, codeId) => api.delete(eventPath(id) + '/promo-codes/' + encodeURIComponent(codeId)),
   uploadCover: async file => {
     const form = new FormData();
     form.append('file', file);

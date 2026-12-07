@@ -6,10 +6,11 @@ import type { JWTPayload } from '../../types';
 import { writeAdminAuditLog } from '../../services/audit-service';
 import {
   adminEvent, EventError, eventDonation, eventLocalDate, eventObject, eventsErrorHandler, eventsPublicSite, eventsRpc,
-  eventUuid, parseEventDraft, type EventRegistrationRow, type EventRow,
+  eventUuid, parseEventDraft, parseEventPromoCode, type EventRegistrationRow, type EventRow,
 } from '../../services/events-service';
 import { eventCheckInParticipants, eventFilters, eventRegistrationCsv, eventSearch, eventSummary, listEventRegistrations } from '../../services/events-admin';
 import { eventMailStatus, eventsMicrosoftMail } from '../../services/events-mail';
+import QRCode from 'qrcode';
 import { readEventToken } from '../../services/events-tokens';
 import { MarketingError } from '../../services/site-marketing';
 import { ArticleRequestError } from '../../services/site-article-content';
@@ -95,6 +96,32 @@ export default async function adminEventsRoutes(fastify: FastifyInstance, option
     return reply.code(201).send({ coverUrl });
   });
   fastify.get<EventParams>('/:id', async request => adminEvent(await readEvent(request.params.id), site));
+  fastify.get<EventParams>('/:id/share-qr', async (request, reply) => {
+    const event = await readEvent(request.params.id);
+    if (event.status !== 'published') throw new EventError('event_not_found');
+    const { publicUrl } = adminEvent(event, site);
+    if (!publicUrl) throw new EventError('unavailable');
+    const png = await QRCode.toBuffer(publicUrl, { type: 'png', width: 640, margin: 4, errorCorrectionLevel: 'M' });
+    return reply.type('image/png').header('X-Content-Type-Options', 'nosniff').send(png);
+  });
+  fastify.get<EventParams>('/:id/promo-codes', async request => {
+    const event = await readEvent(request.params.id);
+    return { promoCodes: await eventsRpc(db, 'events_list_promo_codes', { p_event_id: event.id }) };
+  });
+  fastify.post<EventParams>('/:id/promo-codes', { bodyLimit: 1024 }, async (request, reply) => {
+    const id = eventUuid(request.params.id);
+    const { hash, hint, label } = parseEventPromoCode(request.body, tokenKey);
+    const code = await eventsRpc(db, 'events_create_promo_code', {
+      p_event_id: id, p_hash: hash, p_hint: hint, p_label: label, p_now: now(),
+    });
+    return reply.code(201).send(code);
+  });
+  fastify.delete<{ Params: { id: string; codeId: string } }>('/:id/promo-codes/:codeId', async (request, reply) => {
+    await eventsRpc(db, 'events_revoke_promo_code', {
+      p_event_id: eventUuid(request.params.id), p_code_id: eventUuid(request.params.codeId), p_now: now(),
+    });
+    return reply.code(204).send();
+  });
   fastify.patch<EventParams>('/:id', { bodyLimit: 32_768 }, async request => {
     const row = await saveEvent(eventUuid(request.params.id), request.body);
     return adminEvent(row, site);

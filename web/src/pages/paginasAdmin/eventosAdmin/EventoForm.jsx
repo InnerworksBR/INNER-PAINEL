@@ -88,8 +88,6 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
   const [form, setForm] = useState(() => asForm(event));
   const [slugEdited, setSlugEdited] = useState(Boolean(event));
   const [invalid, setInvalid] = useState('');
-  const [promoCode, setPromoCode] = useState('');
-  const [removePromoCode, setRemovePromoCode] = useState(false);
   const [previewCover, setPreviewCover] = useState(event?.coverUrl);
   const [coverError, setCoverError] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -133,23 +131,12 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
     let payload;
     try {
       payload = toPayload(form, complete);
-      const code = promoCode.trim();
-      if (removePromoCode) payload.promoCode = null;
-      else if (code) {
-        if (!/^[a-zA-Z0-9_-]{4,48}$/.test(code)) {
-          throw new Error('Use de 4 a 48 letras, números, hífens ou sublinhados no código promocional.');
-        }
-        payload.promoCode = code;
-      }
     } catch (exception) {
       setInvalid(exception.message);
       return;
     }
     setInvalid('');
-    if (await onSubmit(payload, publish)) {
-      setPromoCode('');
-      setRemovePromoCode(false);
-    }
+    await onSubmit(payload, publish);
   }
 
   return (
@@ -163,21 +150,27 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
               setForm(previous => ({ ...previous, title, slug: slugEdited ? previous.slug : makeSlug(title) }));
             }} />
           </Field>
-          <Field label="Identificador no site">
-            <input {...field('slug')} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={maxSlugLength} readOnly={published} onChange={input => {
-              setSlugEdited(true);
-              setField('slug', input.target.value);
-            }} />
-          </Field>
+          <div>
+            <Field label="Identificador no site">
+              <input {...field('slug')} pattern="[a-z0-9]+(-[a-z0-9]+)*" maxLength={maxSlugLength}
+                aria-describedby={statusId + '-slug'} onChange={input => {
+                  setSlugEdited(true);
+                  setField('slug', input.target.value);
+                }} />
+            </Field>
+            <p id={statusId + '-slug'} className="mt-1 text-sm text-slate-600">
+              Personalize o trecho depois de /eventos/.
+            </p>
+          </div>
           <Field label="Descrição" className="sm:col-span-2"><textarea {...field('description')} rows={3} maxLength={8000} /></Field>
           <div className="space-y-2 sm:col-span-2">
             <p className="text-sm font-semibold text-slate-800">Foto de capa</p>
             {previewCover && form.coverUrl === previewCover && (
               <img src={previewCover} alt="Foto de capa do evento" referrerPolicy="no-referrer"
-                className="aspect-video w-full max-w-sm rounded-lg border border-slate-200 object-cover" />
+                className="h-auto w-full max-w-sm rounded-lg border border-slate-200" />
             )}
             <ImageUpload label="Enviar foto de capa" disabled={busy || uploading} onSelect={uploadCover} describedBy={statusId + '-cover'} />
-            <p id={statusId + '-cover'} className="text-sm text-slate-600">JPEG, PNG ou WebP, até 8 MB.</p>
+            <p id={statusId + '-cover'} className="text-sm text-slate-600">Tamanho recomendado de 1600 × 900 px. JPEG, PNG ou WebP, até 8 MB.</p>
             {uploading && <p role="status" className="text-sm text-slate-600">Enviando foto…</p>}
             {coverError && <ArticleAlert>{coverError}</ArticleAlert>}
             <Field label="URL HTTPS da capa"><input {...field('coverUrl')} type="url" maxLength={2048} onChange={input => {
@@ -188,25 +181,6 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
           <Field label="Público do evento"><input {...field('suitableAudience')} maxLength={800} /></Field>
           <Field label="Local"><input {...field('venueName')} maxLength={180} /></Field>
           <Field label="Endereço"><input {...field('venueAddress')} maxLength={400} /></Field>
-        </div>
-
-        <div className="space-y-2">
-          <Field label="Código promocional">
-            <input className={fieldClass} value={promoCode} maxLength={48} autoComplete="off" spellCheck={false}
-              disabled={removePromoCode} aria-describedby={statusId + '-promo'}
-              placeholder={event?.promoCodeConfigured ? 'Digite um novo código para substituir o atual' : undefined}
-              onChange={input => setPromoCode(input.target.value)} />
-          </Field>
-          <p id={statusId + '-promo'} className="text-sm text-slate-600">
-            Aprova a inscrição após a confirmação do e-mail, se houver vaga. Use de 4 a 48 letras, números, hífens ou sublinhados.
-          </p>
-          {event?.promoCodeConfigured && (
-            <label className="flex items-center gap-2 text-sm font-semibold text-slate-800">
-              <input type="checkbox" className="size-4 accent-blue-700" checked={removePromoCode}
-                onChange={input => setRemovePromoCode(input.target.checked)} />
-              Remover código ativo
-            </label>
-          )}
         </div>
 
         <fieldset className="grid gap-4 sm:grid-cols-2" aria-describedby={statusId + '-timezone'}>

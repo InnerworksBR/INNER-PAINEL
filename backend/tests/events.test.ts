@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import Fastify from 'fastify';
 import multipart from '../src/plugins/multipart';
 import sharp from 'sharp';
+import QRCode from 'qrcode';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import publicRoutes from '../src/routes/public/events-routes';
 import adminRoutes from '../src/routes/admin/events-routes';
@@ -65,6 +66,13 @@ function fixture(status = 'published', approvedAutomatically = false) {
     },
     async rpc(name: string, args: Record<string, unknown>) {
       calls.push({ name, args });
+      if (name === 'events_read_published') {
+        const matches = [current.slug, 'endereco-antigo'].includes(String(args.p_slug));
+        return { data: !deleted && matches && current.status === 'published' ? current : null, error: null };
+      }
+      if (name === 'events_create_promo_code') {
+        return { data: { id: ticketId, label: args.p_label, code_hint: args.p_hint, revoked_at: null }, error: null };
+      }
       if (name === 'events_save_with_promo') {
         const draft = args.p_data as Record<string, unknown>;
         return { data: { ...current, ...draft }, error: null };
@@ -84,7 +92,7 @@ function fixture(status = 'published', approvedAutomatically = false) {
     request.user = { user: { id: personId, role } };
   });
   app.register(publicRoutes, { prefix: '/api/public/events', proxyKey, tokenKey, mailReady: true });
-  app.register(adminRoutes, { prefix: '/api/admin/events', tokenKey });
+  app.register(adminRoutes, { prefix: '/api/admin/events', tokenKey, siteUrl: 'https://innerworks.com.br' });
   return { app, calls, covers };
 }
 
@@ -98,6 +106,9 @@ test('public API hides drafts and exposes configured donation and full capacity'
     assert.deepEqual(payload.donation, { amount: '2', unit: 'kg' });
     assert.equal(payload.registrationState, 'sold_out');
     assert.equal(payload.capacity, undefined);
+    const oldAddress = await visible.app.inject('/api/public/events/endereco-antigo');
+    assert.equal(oldAddress.statusCode, 200);
+    assert.equal(oldAddress.json().slug, event.slug);
     assert.equal((await hidden.app.inject('/api/public/events/encontro-inner')).statusCode, 404);
   } finally {
     await Promise.all([visible.app.close(), hidden.app.close()]);
@@ -281,4 +292,48 @@ test('confirmation and reminder include event details, donation rule and ticket 
   assert.equal(classifyEventSmtpError({ responseCode: 451 }, 1), 'pending');
   assert.equal(classifyEventSmtpError({ responseCode: 550 }, 1), 'failed');
   assert.equal(classifyEventSmtpError({ code: 'ECONNRESET' }, 1), 'uncertain');
+});
+
+test('admins can download a QR code for the public event URL', async t => {
+  const published = fixture();
+  const draft = fixture('draft');
+  t.after(async () => { await Promise.all([published.app.close(), draft.app.close()]); });
+  const url = '/api/admin/events/' + eventId + '/share-qr';
+  const headers = { 'x-fixture-role': 'admin' };
+
+  assert.equal((await published.app.inject(url)).statusCode, 401);
+  assert.equal((await published.app.inject({ url, headers: { 'x-fixture-role': 'client' } })).statusCode, 403);
+  assert.equal((await draft.app.inject({ url, headers })).statusCode, 404);
+  const response = await published.app.inject({ url, headers });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.headers['content-type'], 'image/png');
+  assert.equal(response.headers['cache-control'], 'private, no-store');
+  assert.deepEqual(response.rawPayload, await QRCode.toBuffer('https://innerworks.com.br/eventos/encontro-inner', {
+    type: 'png', width: 640, margin: 4, errorCorrectionLevel: 'M',
+  }));
+});
+
+test('promo creation and revocation are scoped to the event and restricted to admins', async t => {
+  const { app, calls } = fixture();
+  t.after(() => app.close());
+  const url = '/api/admin/events/' + eventId + '/promo-codes';
+  const headers = { 'x-fixture-role': 'admin' };
+  const create = { method: 'POST' as const, url, payload: { code: 'VIP-2026', label: 'Parceiros' } };
+  assert.equal((await app.inject(create)).statusCode, 401);
+  assert.equal((await app.inject({ ...create, headers: { 'x-fixture-role': 'client' } })).statusCode, 403);
+  assert.equal((await app.inject({ ...create, headers, payload: { code: 'a' } })).statusCode, 422);
+  const added = await app.inject({ ...create, headers });
+  assert.equal(added.statusCode, 201);
+  assert.doesNotMatch(added.payload, /VIP-2026|code_hash/);
+  const { name, args } = calls.at(-1)!;
+  assert.equal(name, 'events_create_promo_code');
+  assert.equal(args.p_event_id, eventId);
+  assert.equal(args.p_label, 'Parceiros');
+  assert.match(String(args.p_hash), /^[A-Za-z0-9_-]{43}$/);
+  assert.doesNotMatch(JSON.stringify(args), /VIP-2026/);
+
+  const revoked = await app.inject({ method: 'DELETE', url: url + '/' + added.json().id, headers });
+  assert.equal(revoked.statusCode, 204);
+  assert.equal(calls.at(-1)?.name, 'events_revoke_promo_code');
+  assert.equal(calls.at(-1)?.args.p_event_id, eventId);
 });
