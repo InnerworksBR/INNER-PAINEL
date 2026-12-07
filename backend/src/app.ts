@@ -5,6 +5,7 @@ import adminAuditRoutes from './routes/admin/audit-routes';
 import adminEventsRoutes from './routes/admin/events-routes';
 import publicEventsRoutes from './routes/public/events-routes';
 import siteArticleRoutes from './routes/admin/site-article-routes';
+import siteArticlesMcp from './routes/site-articles-mcp';
 import siteMarketingRoutes from './routes/admin/site-marketing-routes';
 import siteMarketingPublicRoutes from './routes/site-marketing-public-routes';
 import adminSecurityRoutes from './routes/admin/security-routes';
@@ -59,6 +60,7 @@ export function buildApp(options: FastifyServerOptions = { logger: true }): Fast
 
   fastify.register(adminUserRoutes, { prefix: '/api/admin/users' });
   fastify.register(siteArticleRoutes, { prefix: '/api/admin/artigos' });
+  fastify.register(siteArticlesMcp);
   fastify.register(siteMarketingRoutes, { prefix: '/api/admin/marketing' });
   fastify.register(siteMarketingPublicRoutes, { prefix: '/api/public/ebooks' });
   fastify.register(publicEventsRoutes, { prefix: '/api/public/events' });
