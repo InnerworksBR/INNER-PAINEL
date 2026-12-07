@@ -54,6 +54,10 @@ export function readSaveArticle(value: unknown): ArticleContent & { version: num
   };
 }
 
+export function readArticleDeleteVersion(value: unknown): number {
+  return readVersion(asObject(value).version);
+}
+
 export function readArticleTransition(value: unknown, restore: boolean) {
   const { version, requestId, revisionId } = asObject(value);
   return {

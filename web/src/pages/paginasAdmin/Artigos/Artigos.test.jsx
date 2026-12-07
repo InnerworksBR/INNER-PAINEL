@@ -5,7 +5,7 @@ import { AuthProvider } from '../../../context/AuthContext';
 import { router } from '../../../rotas/rotas';
 import api from '../../../services/api';
 
-vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 vi.mock('../../../lib/supabase', () => ({ supabase: {} }));
 
 const ADMIN = { id: '3560ec24-29c3-460d-8ddf-0f7dea82ce27', role: 'admin', email: 'editor@example.test' };
@@ -114,6 +114,47 @@ it('shows article traffic and refreshes it when the period changes', async () =>
   expect(await within(summary).findByText('24')).toBeInTheDocument();
   expect(within(article).getByText('20 visualizações')).toBeInTheDocument();
   expect(within(article).getByText('16 visitantes')).toBeInTheDocument();
+});
+
+it('confirms deletion of a published article and refreshes the list', async () => {
+  const articles = [PUBLIC];
+  api.delete.mockImplementationOnce(async () => {
+    articles.pop();
+    return response(undefined);
+  });
+  openPage(API, { articles });
+
+  const remove = await screen.findByRole('button', { name: 'Excluir Boas práticas de TI' }, { timeout: 5000 });
+  fireEvent.click(remove);
+  let dialog = screen.getByRole('dialog', { name: 'Excluir artigo' });
+  expect(dialog).toHaveTextContent('Boas práticas de TI');
+  expect(dialog).toHaveTextContent(/sairá do ar/i);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+  expect(api.delete).not.toHaveBeenCalled();
+
+  fireEvent.click(remove);
+  dialog = screen.getByRole('dialog', { name: 'Excluir artigo' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar exclusão' }));
+
+  expect(await screen.findByText('Artigo excluído.')).toBeInTheDocument();
+  expect(await screen.findByText('Nenhum artigo criado.')).toBeInTheDocument();
+  expect(api.delete).toHaveBeenCalledWith(API + '/' + ID, { data: { version: PUBLIC.version } });
+}, 10000);
+
+it('keeps the article and displays the reason when deletion is rejected', async () => {
+  api.delete.mockRejectedValueOnce({
+    response: { status: 409, data: { error: 'O artigo foi alterado. Atualize a página e tente novamente.' } },
+  });
+  openPage(API, { articles: [READY] });
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Excluir Boas práticas de TI' }));
+  const dialog = screen.getByRole('dialog', { name: 'Excluir artigo' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar exclusão' }));
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(/o artigo foi alterado/i);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+  expect(await screen.findByRole('link', { name: /Boas práticas de TI/ })).toBeInTheDocument();
+  expect(screen.queryByText('Artigo excluído.')).not.toBeInTheDocument();
 });
 
 it('rechecks access after a network error on a direct visit', async () => {

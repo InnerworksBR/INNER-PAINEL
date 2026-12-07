@@ -95,6 +95,14 @@ export default async function siteArticleRoutes(fastify: FastifyInstance) {
       return { article: await editor.save(request.user.user.id, request.params.id, request.body) };
     });
 
+    routes.delete<ArticleParams>('/:id', async (request, reply) => {
+      await editor.remove(request.user.user, request.params.id, request.body, {
+        ip: request.ip,
+        userAgent: request.headers['user-agent'] || '',
+      });
+      return reply.code(204).send();
+    });
+
     routes.post<ArticleParams>('/:id/media', async (request, reply) => {
       const id = readUuid(request.params.id);
       const image = await readArticleImage(request);

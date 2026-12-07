@@ -144,6 +144,48 @@ test('list returns 20 articles and a next-page signal, with public links for pub
   assert.deepEqual(calls[1], { name: 'site_article_list', params: { p_actor_id: actor.id, p_page: 2 } });
 });
 
+test('delete requires editorial access and a valid article version', async t => {
+  const { app, headers, calls, state } = await appFor(t, 'true');
+  assert.equal((await app.inject({ method: 'DELETE', url: articlePath })).statusCode, 401);
+  state.allowed = false;
+  assert.equal((await app.inject({
+    method: 'DELETE', url: articlePath, headers, payload: { version: 1 },
+  })).statusCode, 403);
+  state.allowed = true;
+  assert.equal((await app.inject({
+    method: 'DELETE', url: articlePath, headers, payload: { version: 0 },
+  })).statusCode, 422);
+  assert.ok(calls.every(call => call.name === 'site_article_allowed'));
+});
+
+test('delete passes the current version to the editorial operation and returns 204', async t => {
+  const { app, headers, calls, state } = await appFor(t, 'true');
+  state.respond = () => ok(null);
+  const response = await app.inject({
+    method: 'DELETE', url: articlePath, headers: { ...headers, 'user-agent': 'article-delete-test' },
+    payload: { version: 3 },
+  });
+  assert.equal(response.statusCode, 204);
+  assert.equal(response.body, '');
+  assert.deepEqual(calls.at(-1), {
+    name: 'site_article_delete',
+    params: {
+      p_actor_id: actor.id, p_actor_email: actor.email, p_article_id: articleId,
+      p_version: 3, p_ip: '127.0.0.1', p_user_agent: 'article-delete-test',
+    },
+  });
+});
+
+test('delete reports a concurrent editorial change as a conflict', async t => {
+  const { app, headers, state } = await appFor(t, 'true');
+  state.respond = () => failure('PT409');
+  const response = await app.inject({
+    method: 'DELETE', url: articlePath, headers, payload: { version: 2 },
+  });
+  assert.equal(response.statusCode, 409);
+  assert.match(response.json().error, /artigo foi alterado/i);
+});
+
 test('create returns the draft for the client-generated identifier', async t => {
   const { app, headers, calls, state } = await appFor(t, 'true');
   state.respond = () => ok(draft);
