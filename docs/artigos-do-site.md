@@ -32,7 +32,7 @@ ON CONFLICT DO NOTHING;
 
 Na lista **Artigos do site**, use a lixeira ao lado do artigo e confirme a exclusão. A ação remove o artigo da lista editorial. Se ele estiver publicado, a página e o acesso público às imagens saem do ar na mesma transação. O registro privado e as revisões permanecem disponíveis para auditoria.
 
-Aplique `backend/migration_037_site_article_deletion.sql` antes de liberar a exclusão no frontend. Essa migração depende de `backend/migration_029_site_articles.sql`.
+Aplique `backend/migration_038_site_article_deletion.sql` antes de liberar a exclusão no frontend. Essa migração depende de `backend/migration_029_site_articles.sql`.
 
 ## Publicação por MCP
 
