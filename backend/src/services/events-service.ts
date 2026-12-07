@@ -45,6 +45,7 @@ const errors: Record<string, [number, string]> = {
   resend_unavailable: [409, 'O reenvio está disponível para ingressos com falha ou entrega incerta.'],
   ticket_unavailable: [404, 'Ingresso indisponível para este evento.'],
   invalid_input: [422, 'Confira os dados informados.'],
+  cover_too_large: [413, 'Envie uma imagem de até 8 MB.'],
   proxy_denied: [403, 'Formulário indisponível.'],
   unavailable: [503, 'Serviço temporariamente indisponível.'],
 };

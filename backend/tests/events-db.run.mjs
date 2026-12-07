@@ -103,6 +103,16 @@ try {
   psql(mailMigration);
   psql(mailMigration);
   psql(readFileSync(new URL("./events-microsoft-mail.integration.sql", import.meta.url), "utf8"));
+  // Stand in for the Supabase Storage catalog in this disposable PostgreSQL instance.
+  psql("CREATE SCHEMA storage; CREATE TABLE storage.buckets (id text PRIMARY KEY, name text, public boolean," +
+    " file_size_limit bigint, allowed_mime_types text[]);");
+  const managementMigration = readFileSync(new URL("../migration_035_events_management.sql", import.meta.url), "utf8");
+  psql(managementMigration);
+  psql(managementMigration);
+  assert.equal(psql("SELECT public AND allowed_mime_types = ARRAY['image/webp'] FROM storage.buckets WHERE id = 'event-covers';"), "t");
+  for (const role of ["anon", "authenticated"]) {
+    assert.equal(psql("SELECT has_function_privilege('" + role + "', 'public.events_delete(uuid)', 'EXECUTE');"), "f");
+  }
 
   await concurrent({
     name: "events_approval_race",
@@ -144,7 +154,16 @@ try {
   assert.equal(psql("SELECT public.events_finish_delivery('" + mailId + "', " + firstWorker +
     ", 'sent', NULL, NULL, '2027-01-10T12:50:01Z');"), "f");
 
-  console.log("Events PostgreSQL integration passed, including approval, check-in and delivery races.");
+  const deletedEvent = psql("SELECT id FROM public.events WHERE slug = 'evento-concorrente';");
+  assert.match(deletedEvent, /^[0-9a-f-]{36}$/);
+  assert.equal(psql("SET ROLE service_role; SELECT public.events_delete('" + deletedEvent + "');"), "t");
+  assert.equal(psql("SET ROLE service_role; SELECT public.events_delete('" + deletedEvent + "');"), "f");
+  assert.equal(psql("SELECT count(*) FROM public.events WHERE id = '" + deletedEvent + "';"), "0");
+  for (const table of ["event_registrations", "event_check_ins", "event_email_deliveries", "event_request_limits"]) {
+    assert.equal(psql("SELECT count(*) FROM public." + table + " WHERE event_id = '" + deletedEvent + "';"), "0");
+  }
+
+  console.log("Events PostgreSQL integration passed, including approval, check-in, delivery races and deletion.");
 } finally {
   for (const process of processes) {
     process.stdin.destroy();

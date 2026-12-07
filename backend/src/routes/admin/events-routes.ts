@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { FastifyError, FastifyInstance, FastifyRequest } from 'fastify';
 import { verifyAdmin } from '../../hooks/auth-hook';
@@ -11,6 +12,8 @@ import { eventCheckInParticipants, eventFilters, eventRegistrationCsv, eventSear
 import { eventMailStatus, eventsMicrosoftMail } from '../../services/events-mail';
 import { readEventToken } from '../../services/events-tokens';
 import { MarketingError } from '../../services/site-marketing';
+import { ArticleRequestError } from '../../services/site-article-content';
+import { readArticleImage } from '../../services/site-article-images';
 
 type Options = { tokenKey?: string; siteUrl?: string; clock?: () => Date };
 type EventParams = { Params: { id: string } };
@@ -69,10 +72,33 @@ export default async function adminEventsRoutes(fastify: FastifyInstance, option
     const row = await eventsRpc<EventRow>(db, 'events_save', { p_id: null, p_data: parseEventDraft(request.body), p_now: now() });
     return reply.code(201).send(adminEvent(row, site));
   });
+  fastify.post('/cover', async (request, reply) => {
+    const storage = db.storage.from('event-covers');
+    const path = randomUUID() + '.webp';
+    const { data: { publicUrl: coverUrl } } = storage.getPublicUrl(path);
+    if (!coverUrl.startsWith('https://')) throw new EventError('unavailable');
+
+    const { data } = await readArticleImage(request).catch(error => {
+      if (error instanceof ArticleRequestError) {
+        throw new EventError(error.statusCode === 413 ? 'cover_too_large' : 'invalid_input', error.message);
+      }
+      throw error;
+    });
+    const { error } = await storage.upload(path, data, { upsert: false, contentType: 'image/webp' });
+    if (error) throw new Error('Could not store event cover', { cause: error });
+
+    return reply.code(201).send({ coverUrl });
+  });
   fastify.get<EventParams>('/:id', async request => adminEvent(await readEvent(request.params.id), site));
   fastify.patch<EventParams>('/:id', { bodyLimit: 32_768 }, async request => {
     const row = await eventsRpc<EventRow>(db, 'events_save', { p_id: eventUuid(request.params.id), p_data: parseEventDraft(request.body), p_now: now() });
     return adminEvent(row, site);
+  });
+  fastify.delete<EventParams>('/:id', async (request, reply) => {
+    const id = eventUuid(request.params.id);
+    const removed = await eventsRpc<boolean>(db, 'events_delete', { p_event_id: id });
+    if (removed) await audit(request, id, 'event_delete', 'Evento excluído');
+    return reply.code(204).send();
   });
   fastify.post<EventParams>('/:id/publish', async request => {
     const id = eventUuid(request.params.id);

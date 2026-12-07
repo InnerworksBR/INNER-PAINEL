@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import Fastify from 'fastify';
+import multipart from '../src/plugins/multipart';
+import sharp from 'sharp';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import publicRoutes from '../src/routes/public/events-routes';
 import adminRoutes from '../src/routes/admin/events-routes';
@@ -24,6 +26,9 @@ function fixture(status = 'published') {
   const app = Fastify();
   const calls: { name: string; args: Record<string, unknown> }[] = [];
   const current = { ...event, status };
+  let deleted = false;
+  const covers = new Map<string, Buffer>();
+  app.register(multipart);
   app.decorate('supabaseAdmin', {
     from(table: string) {
       const conditions = new Map();
@@ -33,7 +38,7 @@ function fixture(status = 'published') {
         eq(column: string, value: unknown) { conditions.set(column, value); return query; },
         in: () => query,
         maybeSingle: async () => ({
-          data: table === 'events' && (!conditions.has('status') || conditions.get('status') === current.status)
+          data: table === 'events' && !deleted && (!conditions.has('status') || conditions.get('status') === current.status)
             ? current
             : table === 'event_registrations' && conditions.get('ticket_id') === ticketId
               ? { id: personId, status: 'approved', full_name: 'Patricia Teste', ticket_id: ticketId } : null,
@@ -45,8 +50,26 @@ function fixture(status = 'published') {
       };
       return query;
     },
+    storage: {
+      from(bucket: string) {
+        return {
+          async upload(path: string, bytes: Buffer, options: { contentType: string }) {
+            assert.equal(bucket, 'event-covers');
+            assert.equal(options.contentType, 'image/webp');
+            covers.set(path, bytes);
+            return { error: null };
+          },
+          getPublicUrl: (path: string) => ({ data: { publicUrl: 'https://storage.test/event-covers/' + path } }),
+        };
+      },
+    },
     async rpc(name: string, args: Record<string, unknown>) {
       calls.push({ name, args });
+      if (name === 'events_delete') {
+        const removed = !deleted && args.p_event_id === eventId;
+        if (removed) deleted = true;
+        return { data: removed, error: null };
+      }
       return { data: name === 'events_decide' ? { status: 'approved' } : null, error: null };
     },
   } as unknown as SupabaseClient);
@@ -57,7 +80,7 @@ function fixture(status = 'published') {
   });
   app.register(publicRoutes, { prefix: '/api/public/events', proxyKey, tokenKey, mailReady: true });
   app.register(adminRoutes, { prefix: '/api/admin/events', tokenKey });
-  return { app, calls };
+  return { app, calls, covers };
 }
 
 test('public API hides drafts and exposes configured donation and full capacity', async () => {
@@ -75,6 +98,63 @@ test('public API hides drafts and exposes configured donation and full capacity'
     await Promise.all([visible.app.close(), hidden.app.close()]);
   }
 });
+
+test('only admins can delete a published event, which becomes unavailable', async t => {
+  const { app } = fixture();
+  t.after(() => app.close());
+  const request = { method: 'DELETE' as const, url: '/api/admin/events/' + eventId };
+  const headers = { 'x-fixture-role': 'admin' };
+  assert.equal((await app.inject(request)).statusCode, 401);
+  assert.equal((await app.inject({ ...request, headers: { 'x-fixture-role': 'client' } })).statusCode, 403);
+  assert.equal((await app.inject({ ...request, headers })).statusCode, 204);
+  assert.equal((await app.inject('/api/public/events/encontro-inner')).statusCode, 404);
+  assert.equal((await app.inject({ ...request, headers })).statusCode, 204);
+});
+
+test('an admin can upload a cover, which the API stores as WebP', async t => {
+  const { app, covers } = fixture();
+  t.after(() => app.close());
+  const png = await sharp({ create: { width: 10, height: 10, channels: 3, background: 'red' } }).png().toBuffer();
+  const { url, headers, payload } = coverUpload(png);
+  assert.equal((await app.inject({ method: 'POST', url, headers, payload })).statusCode, 401);
+  assert.equal((await app.inject({ method: 'POST', url, headers: { ...headers, 'x-fixture-role': 'client' }, payload })).statusCode, 403);
+  const response = await app.inject({ method: 'POST', url, headers: { ...headers, 'x-fixture-role': 'admin' }, payload });
+  assert.equal(response.statusCode, 201);
+  const coverUrl = new URL(response.json().coverUrl);
+  assert.equal(coverUrl.protocol, 'https:');
+  const stored = covers.get(coverUrl.pathname.split('/').pop()!);
+  assert.ok(stored);
+  assert.equal((await sharp(stored).metadata()).format, 'webp');
+});
+
+test('cover uploads reject invalid content and files larger than the image limit', async t => {
+  const { app, covers } = fixture();
+  t.after(() => app.close());
+  async function upload(bytes: Buffer) {
+    const { url, headers, payload } = coverUpload(bytes);
+    return app.inject({ method: 'POST', url, headers: { ...headers, 'x-fixture-role': 'admin' }, payload });
+  }
+  const invalid = await upload(Buffer.from('<svg onload="alert(0)"/>'));
+  assert.equal(invalid.statusCode, 422);
+  assert.match(invalid.json().error, /JPEG, PNG ou WebP/);
+  const large = await upload(Buffer.alloc(8 * 1024 * 1024 + 1));
+  assert.equal(large.statusCode, 413);
+  assert.match(large.json().error, /8 MB/);
+  assert.equal(covers.size, 0);
+});
+
+function coverUpload(bytes: Buffer) {
+  const boundary = 'event-cover-test';
+  return {
+    url: '/api/admin/events/cover',
+    headers: { 'content-type': 'multipart/form-data; boundary=' + boundary },
+    payload: Buffer.concat([
+      Buffer.from('--' + boundary + '\r\nContent-Disposition: form-data; name="file"; filename="cover.png"\r\nContent-Type: image/png\r\n\r\n'),
+      bytes,
+      Buffer.from('\r\n--' + boundary + '--\r\n'),
+    ]),
+  };
+}
 
 test('registration validates corporate domain and sends normalized fields to the pending transaction', async () => {
   const { app, calls } = fixture();

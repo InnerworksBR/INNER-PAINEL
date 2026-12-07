@@ -17,6 +17,13 @@ export const eventsApi = {
   get: (eventId, { signal } = {}) => api.get(eventPath(eventId), { signal }).then(response => response.data),
   create: event => api.post(eventPath(), event).then(response => response.data),
   update: (eventId, event) => api.patch(eventPath(eventId), event).then(response => response.data),
+  remove: eventId => api.delete(eventPath(eventId)),
+  uploadCover: async file => {
+    const form = new FormData();
+    form.append('file', file);
+    const { data } = await api.post(eventPath() + '/cover', form);
+    return data.coverUrl;
+  },
   publish: eventId => api.post(eventPath(eventId) + '/publish').then(response => response.data),
   registrations: (eventId, { signal, params }) => api.get(eventPath(eventId) + '/registrations', { signal, params }).then(response => response.data),
   exportRegistrations: (eventId, params) => api.get(eventPath(eventId) + '/registrations.csv', { params, responseType: 'blob' }).then(response => response.data),

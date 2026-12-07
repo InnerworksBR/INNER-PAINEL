@@ -6,7 +6,7 @@ import { EventDetail, EventsAdmin } from './EventosAdmin';
 import CheckInEvento from './CheckInEvento';
 import EventEmailSettings from './EventEmailSettings';
 
-vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
+vi.mock('../../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 const cameraDecoder = vi.hoisted(() => vi.fn());
 vi.mock('jsqr', () => ({ default: cameraDecoder }));
 
@@ -73,6 +73,61 @@ describe('Eventos no painel', () => {
     fireEvent.click(link);
     expect(await screen.findByRole('heading', { name: 'Encontro Inner' })).toBeInTheDocument();
     expect(screen.getByDisplayValue('2027-01-17T14:00')).toBeInTheDocument();
+  });
+
+  it('exclui o evento publicado após confirmar e volta à lista atualizada', async () => {
+    setupGet({ record: published });
+    api.delete.mockResolvedValue({ status: 204 });
+    open('/admin/eventos/spring');
+    fireEvent.click(await screen.findByRole('button', { name: 'Excluir evento' }));
+    const dialog = screen.getByRole('dialog', { name: 'Excluir evento' });
+    expect(dialog).toHaveTextContent('Encontro Inner');
+    expect(dialog).toHaveTextContent(/inscrições e registros de entrada/);
+    expect(api.delete).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir evento' }));
+    api.get.mockResolvedValueOnce({ data: { events: [] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar exclusão' }));
+    expect(await screen.findByText('Nenhum evento cadastrado.')).toBeInTheDocument();
+    expect(api.delete).toHaveBeenCalledExactlyOnceWith(eventPath);
+  });
+
+  it('mantém o evento aberto e informa o erro quando a exclusão falha', async () => {
+    setupGet();
+    api.delete.mockRejectedValue({ response: { data: { error: 'Serviço temporariamente indisponível.' } } });
+    open('/admin/eventos/spring');
+    fireEvent.click(await screen.findByRole('button', { name: 'Excluir evento' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar exclusão' }));
+    const dialog = screen.getByRole('dialog', { name: 'Excluir evento' });
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Serviço temporariamente indisponível.');
+    expect(screen.getByRole('heading', { name: 'Encontro Inner' })).toBeInTheDocument();
+  });
+
+  it('envia um arquivo de capa no cadastro e salva a URL devolvida pelo upload', async () => {
+    const coverUrl = 'https://storage.test/event-covers/capa.webp';
+    setupGet({ record: { ...event, coverUrl } });
+    api.post.mockResolvedValueOnce({ data: { coverUrl } }).mockResolvedValueOnce({ data: { ...event, coverUrl } });
+    open('/admin/eventos/novo');
+    fireEvent.change(screen.getByLabelText('Título'), { target: { value: event.title } });
+    const file = new File(['foto'], 'capa.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText('Enviar foto de capa'), { target: { files: [file] } });
+    expect(await screen.findByRole('img', { name: 'Foto de capa do evento' })).toHaveAttribute('src', coverUrl);
+    expect(api.post.mock.calls[0][0]).toBe(eventsPath + '/cover');
+    expect(api.post.mock.calls[0][1].get('file')).toEqual(file);
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar rascunho' }));
+    await waitFor(() => expect(api.post).toHaveBeenLastCalledWith(eventsPath, expect.objectContaining({ coverUrl })));
+  });
+
+  it('preserva a capa atual se o envio da nova foto falhar', async () => {
+    setupGet();
+    api.post.mockRejectedValueOnce({ response: { data: { error: 'Envie uma imagem de até 8 MB.' } } });
+    open('/admin/eventos/spring');
+    const picker = await screen.findByLabelText('Enviar foto de capa');
+    fireEvent.change(picker, { target: { files: [new File(['foto'], 'capa.png', { type: 'image/png' })] } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Envie uma imagem de até 8 MB.');
+    expect(screen.getByLabelText('URL HTTPS da capa')).toHaveValue(event.coverUrl);
+    expect(picker).toBeEnabled();
   });
 
   it('abre as configurações de e-mail com uma conexão Microsoft própria dos Eventos', async () => {

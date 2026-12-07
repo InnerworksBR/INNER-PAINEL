@@ -1,7 +1,12 @@
 import { useId, useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
+import { eventsApi } from '../../../services/events-api';
 import { saoPauloWallTime, toSaoPauloTimestamp } from '../../../utils/sao-paulo-time';
 import { ArticleAlert, articleCard, fieldClass, primaryButton, secondaryButton } from '../Artigos/ArticleUi';
+
+import { ImageUpload } from '../Artigos/ArticleImages';
+import { ARTICLE_LIMITS } from '../Artigos/articleEditorial';
+import { eventsError } from './eventsUi';
 
 const blankProgram = { time: '', title: '' };
 const maxSlugLength = 100;
@@ -83,6 +88,9 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
   const [form, setForm] = useState(() => asForm(event));
   const [slugEdited, setSlugEdited] = useState(Boolean(event));
   const [invalid, setInvalid] = useState('');
+  const [previewCover, setPreviewCover] = useState(event?.coverUrl);
+  const [coverError, setCoverError] = useState('');
+  const [uploading, setUploading] = useState(false);
   const statusId = useId();
   const published = event?.status === 'published';
   const setField = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
@@ -93,8 +101,30 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
     form.program.map((item, current) => current === index ? { ...item, [key]: value } : item),
   );
 
+  async function uploadCover(file) {
+    if (busy || uploading) return;
+    if (file.size > ARTICLE_LIMITS.imageBytes) {
+      setCoverError('Envie uma imagem de até 8 MB.');
+      return;
+    }
+
+    setCoverError('');
+    setUploading(true);
+    try {
+      const coverUrl = await eventsApi.uploadCover(file);
+      setField('coverUrl', coverUrl);
+      setPreviewCover(coverUrl);
+      setInvalid('');
+    } catch (cause) {
+      setCoverError(eventsError(cause, 'Não foi possível enviar a foto de capa.'));
+    } finally {
+      setUploading(false);
+    }
+  }
+
   function submit(submission) {
     submission.preventDefault();
+    if (busy || uploading) return;
     const publish = submission.nativeEvent.submitter?.value === 'publish';
     const complete = publish || published;
     if (complete && !submission.currentTarget.reportValidity()) return;
@@ -111,7 +141,7 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
 
   return (
     <form onSubmit={submit} noValidate aria-describedby={statusId} className={articleCard + ' space-y-5 p-4 sm:p-6'}>
-      <fieldset disabled={busy} className="space-y-5">
+      <fieldset disabled={busy || uploading} className="space-y-5">
         <legend className="text-xl font-semibold text-slate-900">Dados do evento</legend>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Título">
@@ -127,7 +157,21 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
             }} />
           </Field>
           <Field label="Descrição" className="sm:col-span-2"><textarea {...field('description')} rows={3} maxLength={8000} /></Field>
-          <Field label="URL HTTPS da capa"><input {...field('coverUrl')} type="url" maxLength={2048} /></Field>
+          <div className="space-y-2 sm:col-span-2">
+            <p className="text-sm font-semibold text-slate-800">Foto de capa</p>
+            {previewCover && form.coverUrl === previewCover && (
+              <img src={previewCover} alt="Foto de capa do evento" referrerPolicy="no-referrer"
+                className="aspect-video w-full max-w-sm rounded-lg border border-slate-200 object-cover" />
+            )}
+            <ImageUpload label="Enviar foto de capa" disabled={busy || uploading} onSelect={uploadCover} describedBy={statusId + '-cover'} />
+            <p id={statusId + '-cover'} className="text-sm text-slate-600">JPEG, PNG ou WebP, até 8 MB.</p>
+            {uploading && <p role="status" className="text-sm text-slate-600">Enviando foto…</p>}
+            {coverError && <ArticleAlert>{coverError}</ArticleAlert>}
+            <Field label="URL HTTPS da capa"><input {...field('coverUrl')} type="url" maxLength={2048} onChange={input => {
+              setCoverError('');
+              setField('coverUrl', input.target.value);
+            }} /></Field>
+          </div>
           <Field label="Público do evento"><input {...field('suitableAudience')} maxLength={800} /></Field>
           <Field label="Local"><input {...field('venueName')} maxLength={180} /></Field>
           <Field label="Endereço"><input {...field('venueAddress')} maxLength={400} /></Field>
@@ -191,10 +235,10 @@ export default function EventoForm({ event, busy, error, notice, donationLocked 
         {notice && <p role="status" className="text-sm font-medium text-emerald-800">{notice}</p>}
       </div>
       <div className="flex flex-wrap gap-2">
-        <button className={published ? primaryButton : secondaryButton} type="submit" name="action" value="save" disabled={busy}>
+        <button className={published ? primaryButton : secondaryButton} type="submit" name="action" value="save" disabled={busy || uploading}>
           {published ? 'Salvar evento' : 'Salvar rascunho'}
         </button>
-        {!published && <button className={primaryButton} type="submit" name="action" value="publish" disabled={busy}>Publicar evento</button>}
+        {!published && <button className={primaryButton} type="submit" name="action" value="publish" disabled={busy || uploading}>Publicar evento</button>}
       </div>
       {busy && <p className="text-sm text-slate-600" role="status">Salvando evento…</p>}
     </form>
