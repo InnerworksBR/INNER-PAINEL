@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   ArticleRequestError,
+  readArticleDeleteVersion,
   readArticleTransition,
   readCreateArticle,
   readSaveArticle,
@@ -98,6 +99,16 @@ export function articleEditorial(db: SupabaseClient, publicOrigin: string) {
         p_cover: cover,
         p_blocks: blocks,
       }));
+    },
+    async remove(actor: ArticleActor, id: unknown, body: unknown, audit: AuditContext) {
+      await articleRpc<void>(db, 'site_article_delete', {
+        p_actor_id: actor.id,
+        p_actor_email: actor.email,
+        p_article_id: readUuid(id),
+        p_version: readArticleDeleteVersion(body),
+        p_ip: audit.ip,
+        p_user_agent: audit.userAgent,
+      });
     },
     async transition(actor: ArticleActor, id: unknown, action: ArticleAction, body: unknown, audit: AuditContext) {
       const articleId = readUuid(id);

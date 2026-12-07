@@ -1,9 +1,9 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronRight, Plus } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { Link, Outlet, useNavigate, useParams } from 'react-router-dom';
 import { useArtigosAccess } from '../../../context/ArtigosAccessContext';
 import api from '../../../services/api';
-import { ArticleAlert, ArticleStatus, articleCard, primaryButton, secondaryButton } from './ArticleUi';
+import { ArticleAlert, ArticleConfirmation, ArticleStatus, articleCard, primaryButton, secondaryButton } from './ArticleUi';
 import { ArticleTraffic, ArticleTrafficCounts } from './ArticleTraffic';
 import { ARTICLES_PATH, articleError, formatArticleDate } from './articleEditorial';
 
@@ -49,6 +49,8 @@ export function ArtigosList() {
   const [result, setResult] = useState(null);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
+  const [deletion, setDeletion] = useState(null);
+  const [deleteNotice, setDeleteNotice] = useState('');
   const [trafficDays, setTrafficDays] = useState(30);
   const [trafficAttempt, setTrafficAttempt] = useState(0);
   const [trafficResult, setTrafficResult] = useState(null);
@@ -102,6 +104,41 @@ export function ArtigosList() {
     }
   }
 
+  function refreshArticles() {
+    setAttempt(value => value + 1);
+    setTrafficAttempt(value => value + 1);
+  }
+
+  function closeDeletion() {
+    if (deletion.stale) refreshArticles();
+    setDeletion(null);
+  }
+
+  async function deleteArticle() {
+    if (deletion.busy) return;
+    const { article } = deletion;
+    setDeletion({ article, busy: true });
+    try {
+      await api.delete(ARTICLES_PATH + '/' + encodeURIComponent(article.id), {
+        data: { version: article.version },
+      });
+      if (page > 1 && current?.data?.articles.length === 1) setPage(page - 1);
+      refreshArticles();
+      setDeletion(null);
+      setDeleteNotice('Artigo excluído.');
+    } catch (error) {
+      const stale = error.response?.status === 409;
+      setDeletion({
+        article,
+        busy: false,
+        stale,
+        error: stale
+          ? 'O artigo foi alterado. Atualize a lista e confira o artigo antes de excluir.'
+          : articleError(error, 'Não foi possível excluir o artigo. Tente novamente.'),
+      });
+    }
+  }
+
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -113,6 +150,7 @@ export function ArtigosList() {
       </header>
 
       {createError && <ArticleAlert>{createError}</ArticleAlert>}
+      {deleteNotice && <p role="status" className="text-sm font-medium text-emerald-800">{deleteNotice}</p>}
       <ArticleTraffic
         days={trafficDays}
         onDaysChange={setTrafficDays}
@@ -134,24 +172,39 @@ export function ArtigosList() {
         )}
         {current?.data?.articles.length > 0 && (
           <ul className="divide-y divide-slate-200">
-            {current.data.articles.map(article => (
-              <li key={article.id}>
-                <Link
-                  to={`${ARTICLES_PATH}/${article.id}`}
-                  className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-4 hover:bg-slate-50 sm:gap-x-5 sm:px-5 ${counts
-                    ? 'sm:grid-cols-[minmax(0,1fr)_auto_minmax(7rem,auto)_auto_auto]'
-                    : 'sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]'}`}
-                >
-                  <span className="break-words text-sm font-bold text-slate-900">{article.title.trim() || 'Artigo sem título'}</span>
-                  <ArticleStatus status={article.status} />
-                  {counts && (counts[article.id]
-                    ? <ArticleTrafficCounts counts={counts[article.id]} />
-                    : <span className="text-xs text-slate-500">Sem dados de tráfego</span>)}
-                  <span className="col-start-1 text-xs text-slate-600 sm:col-auto">Editado em {formatArticleDate(article.updatedAt)}</span>
-                  <ChevronRight size={17} className="col-start-2 row-start-2 justify-self-end text-slate-500 sm:col-auto sm:row-auto" aria-hidden="true" />
-                </Link>
-              </li>
-            ))}
+            {current.data.articles.map(article => {
+              const title = article.title.trim() || 'Artigo sem título';
+              return (
+                <li key={article.id} className="flex items-center">
+                  <Link
+                    to={`${ARTICLES_PATH}/${article.id}`}
+                    className={`grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-4 hover:bg-slate-50 sm:gap-x-5 sm:px-5 ${counts
+                      ? 'sm:grid-cols-[minmax(0,1fr)_auto_minmax(7rem,auto)_auto_auto]'
+                      : 'sm:grid-cols-[minmax(0,1fr)_auto_auto_auto]'}`}
+                  >
+                    <span className="break-words text-sm font-bold text-slate-900">{title}</span>
+                    <ArticleStatus status={article.status} />
+                    {counts && (counts[article.id]
+                      ? <ArticleTrafficCounts counts={counts[article.id]} />
+                      : <span className="text-xs text-slate-500">Sem dados de tráfego</span>)}
+                    <span className="col-start-1 text-xs text-slate-600 sm:col-auto">Editado em {formatArticleDate(article.updatedAt)}</span>
+                    <ChevronRight size={17} className="col-start-2 row-start-2 justify-self-end text-slate-500 sm:col-auto sm:row-auto" aria-hidden="true" />
+                  </Link>
+                  <button
+                    type="button"
+                    className="mr-4 inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-semibold text-red-700 hover:bg-red-50 sm:mr-5"
+                    aria-label={'Excluir ' + title}
+                    onClick={() => {
+                      setDeleteNotice('');
+                      setDeletion({ article, busy: false });
+                    }}
+                  >
+                    <Trash2 size={16} aria-hidden="true" />
+                    <span className="hidden lg:inline">Excluir</span>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
         )}
         {(page > 1 || current?.data?.hasMore) && (
@@ -166,6 +219,20 @@ export function ArtigosList() {
           </nav>
         )}
       </section>
+      {deletion && (
+        <ArticleConfirmation
+          title="Excluir artigo"
+          label={deletion.stale ? 'Atualizar lista' : 'Confirmar exclusão'}
+          danger={!deletion.stale}
+          busy={deletion.busy}
+          error={deletion.error}
+          onConfirm={deletion.stale ? closeDeletion : deleteArticle}
+          onCancel={closeDeletion}
+        >
+          <p><strong>{deletion.article.title.trim() || 'Artigo sem título'}</strong> será removido do painel.</p>
+          {deletion.article.status === 'published' && <p className="mt-2">A página pública sairá do ar.</p>}
+        </ArticleConfirmation>
+      )}
     </div>
   );
 }
